@@ -1,10 +1,10 @@
-// Every file scanit needs, kept on the phone by the service worker (sw.js) so the app opens,
+// Every file shelfit needs, kept on the phone by the service worker (sw.js) so the app opens,
 // scans and exports with no signal. Paths are relative to this folder.
 //
 // Written by `npm run stamp`: don't edit by hand. Run it after changing, adding or removing any
 // app file. APP_VERSION is a fingerprint of all of them; a new one is how phones learn there's a
 // new version. A test fails if this file is out of date.
-self.APP_VERSION = "7b4d3da93239";
+self.APP_VERSION = "da43b7795aa8";
 self.APP_FILES = [
   "index.html",
   "manifest.webmanifest",
@@ -18,8 +18,11 @@ self.APP_FILES = [
   "src/export-builder.js",
   "src/files.js",
   "src/install-prompt.js",
-  "src/kit-record.js",
+  "src/inventory-record.js",
+  "src/isbn.js",
+  "src/lookup.js",
   "src/offline.js",
+  "src/purposes.js",
   "src/scan-reading.js",
   "src/scanner.js",
   "src/settings-file.js",

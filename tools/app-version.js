@@ -39,7 +39,7 @@ export function appVersion(files = appFiles()) {
 
 /** app-files.js as it should be now. */
 export function appFilesText(files = appFiles(), version = appVersion(files)) {
-  return `// Every file scanit needs, kept on the phone by the service worker (sw.js) so the app opens,
+  return `// Every file shelfit needs, kept on the phone by the service worker (sw.js) so the app opens,
 // scans and exports with no signal. Paths are relative to this folder.
 //
 // Written by \`npm run stamp\`: don't edit by hand. Run it after changing, adding or removing any

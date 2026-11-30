@@ -1,8 +1,8 @@
-// The prompt on the Kit list explaining how to add scanit to the home screen, and why.
-// Shown until dismissed (remembered on this phone), and never once scanit runs from the home screen.
+// The prompt on the list of Collections explaining how to add shelfit to the home screen, and why.
+// Shown until dismissed (remembered on this phone), and never once shelfit runs from the home screen.
 import { el } from "./dom.js";
 
-const DISMISSED_KEY = "scanit.homeScreenPromptDismissed";
+const DISMISSED_KEY = "shelfit.homeScreenPromptDismissed";
 
 // Chrome and Edge announce that they can install the app; keep the event for the Install button.
 let installOffer = null;
@@ -21,26 +21,27 @@ function rememberDismissed() {
 }
 
 /**
- * The prompt to show, or "" when scanit is already on the home screen or the prompt was dismissed.
- * kitCount: how many Kits this browser holds, for the iPhone warning that they don't move across.
+ * The prompt to show, or "" when shelfit is already on the home screen or the prompt was dismissed.
+ * count: how many Collections this browser holds, for the iPhone warning that they don't move
+ * across; word: what a Collection is called ({ one, many }).
  */
-export function homeScreenPrompt({ kitCount }) {
+export function homeScreenPrompt({ count, word }) {
   if (isInstalled() || wasDismissed()) return "";
   const dismiss = el("button", { type: "button", class: "secondary small-button" }, "Dismiss");
-  const box = el("aside", { class: "home-prompt", "aria-label": "Add scanit to your home screen" });
+  const box = el("aside", { class: "home-prompt", "aria-label": "Add shelfit to your home screen" });
   dismiss.addEventListener("click", () => { rememberDismissed(); box.remove(); });
 
   if (isAppleMobile()) {
     // A Home Screen app on iPhone keeps its own data, separate from the browser's.
-    const carryOver = kitCount > 0
-      ? `The Home Screen app starts empty: the ${kitCount === 1 ? "Kit" : `${kitCount} Kits`} here won't move across, so Export first.`
-      : "Do it before recording Kits: the Home Screen app keeps its own data, separate from this browser.";
+    const carryOver = count > 0
+      ? `The Home Screen app starts empty: the ${count === 1 ? word.one : `${count} ${word.many}`} here won't move across, so Export first.`
+      : "Do it before counting Books: the Home Screen app keeps its own data, separate from this browser.";
     box.append(
-      el("p", {}, el("strong", {}, "Add scanit to your Home Screen. "),
+      el("p", {}, el("strong", {}, "Add shelfit to your Home Screen. "),
         "Tap Share (the square with an arrow pointing up), then Add to Home Screen. "
-        + "From then on, open scanit from its icon."),
+        + "From then on, open shelfit from its icon."),
       el("p", { class: "small" }, "Why: Safari can delete a website's saved data after about seven days without a visit, "
-        + "which would lose any Kit not yet exported. Apps on the Home Screen keep their data, and open with no signal."),
+        + "which would lose anything not yet exported. Apps on the Home Screen keep their data, and open with no signal."),
       el("p", { class: "small" }, el("strong", {}, carryOver)),
       el("div", { class: "row" }, dismiss));
     return box;
@@ -60,7 +61,7 @@ export function homeScreenPrompt({ kitCount }) {
   }
   buttons.append(dismiss);
   box.append(
-    el("p", {}, el("strong", {}, "Install scanit as an app. "),
+    el("p", {}, el("strong", {}, "Install shelfit as an app. "),
       installOffer ? "Tap Install, or in your browser's menu choose Install app or Add to Home screen."
         : "In your browser's menu, choose Install app or Add to Home screen."),
     el("p", { class: "small" }, "It then opens from its own icon, works with no signal, and its saved data is kept."),

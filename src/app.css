@@ -1,12 +1,12 @@
 /* Phone first: big tap targets, 16px+ text so iPhone Safari doesn't zoom into inputs. */
 :root {
   --ink: #1b1f24; --muted: #5b6470; --line: #d5dae0; --bg: #f6f7f9; --card: #fff;
-  --accent: #1f4e79; --accent-ink: #fff; --error: #a4161a; --warn: #8a5a00;
+  --accent: #2f6b3b; --accent-ink: #fff; --error: #a4161a; --warn: #8a5a00;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root { --ink: #e8eaed; --muted: #a0a7b0; --line: #3a4048; --bg: #15181c; --card: #1f2329;
-    --accent: #6ea8dc; --accent-ink: #0d1014; --error: #ff8a8a; --warn: #f0b45a; }
+    --accent: #7cc48a; --accent-ink: #0d1014; --error: #ff8a8a; --warn: #f0b45a; }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -188,3 +188,24 @@ a.small-button { min-height: 2.4rem; padding: 0.35rem 0.8rem; font-size: 0.9rem;
 .tour-nav { display: flex; justify-content: space-between; gap: 0.75rem; margin-top: 0.5rem; }
 .tour-nav .button { min-width: 7rem; }
 .made-by { text-align: center; color: var(--muted); font-size: 0.9rem; margin: 2rem 0 0.5rem; }
+
+/* shelfit: Purpose choice, Books, copies */
+.purposes { display: grid; gap: 0.5rem; margin: 1rem 0; }
+.purpose-choice {
+  width: 100%; display: grid; gap: 0.2rem; text-align: left; padding: 0.85rem 0.9rem;
+  background: var(--card); color: var(--ink); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+}
+.purpose-choice .small { color: var(--muted); font-weight: 400; }
+.books li a { display: grid; grid-template-columns: 1fr auto; gap: 0.15rem 0.75rem; align-items: baseline; }
+.books .title { font-weight: 600; overflow-wrap: anywhere; }
+.books .title.missing { font-weight: 400; font-style: italic; color: var(--warn); }
+.books .copies { font-weight: 600; white-space: nowrap; }
+.books .when { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.copy-notice { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin: 0.5rem 0; }
+.copies-row { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.6rem; }
+.copies-row label { margin: 0 auto 0 0; }
+.copies-row output { min-width: 2.5rem; text-align: center; font-size: 1.2rem; font-weight: 600; }
+.stepper { min-width: 3rem; font-size: 1.3rem; padding: 0.3rem 0.8rem; }
+.lookup-line:empty { display: none; }
+.lookup-line { margin: 0.2rem 0 0; }
+#purpose { margin-bottom: 0.4rem; }

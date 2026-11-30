@@ -1,12 +1,15 @@
 // The tour: offered on first visit, stepped through, reopened from Help; and the author credit.
 import { test, expect } from "@playwright/test";
-import { TOUR_STEPS } from "../../src/tour.js";
+import { tourSteps } from "../../src/tour.js";
+import { start } from "./helpers.js";
+
+const TOUR_STEPS = tourSteps({ one: "Box", many: "Boxes" }); // worded for a book sale
 
 const offer = page => page.getByRole("complementary", { name: "Take the tour" });
 
-test("a first visit offers the tour; it walks through every step and ends on the Kit list", async ({ page }) => {
-  await page.goto("/");
-  await expect(offer(page)).toContainText("New to scanit?");
+test("after choosing a Purpose, the tour is offered; it walks through every step in that Purpose's words", async ({ page }) => {
+  await start(page);
+  await expect(offer(page)).toContainText("New to shelfit?");
   await offer(page).getByRole("link", { name: "Take the tour" }).click();
 
   for (const [i, step] of TOUR_STEPS.entries()) {
@@ -22,35 +25,37 @@ test("a first visit offers the tour; it walks through every step and ends on the
   await page.getByRole("link", { name: "Back" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(TOUR_STEPS.at(-2).title);
   await page.getByRole("link", { name: "Next" }).click();
-  await expect(page.locator(".made-by")).toHaveText("scanit by Jon Lee");
+  await expect(page.locator(".made-by")).toHaveText("shelfit by Jon Lee");
 
-  await page.getByRole("link", { name: "Start using scanit" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Kits" })).toBeVisible();
+  await page.getByRole("link", { name: "Start using shelfit" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Boxes" })).toBeVisible();
   await expect(offer(page)).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: "Kits" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Boxes" })).toBeVisible();
   await expect(offer(page)).toHaveCount(0);
 });
 
-test("the Fields step opens Settings, and Help brings the tour back", async ({ page }) => {
+test("the Purpose and Fields step opens Settings, and Help brings the tour back", async ({ page }) => {
+  await start(page);
   await page.goto("/#help/2");
-  await expect(page.getByRole("heading", { level: 1, name: "Set up your Fields" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Your Purpose and Fields" })).toBeVisible();
+  await expect(page.locator(".tour-intro")).toContainText("now Box");
   await page.getByRole("link", { name: "Open Settings" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
 
-  await page.getByRole("link", { name: "All Kits" }).click();
+  await page.getByRole("link", { name: "All Boxes" }).click();
   await page.getByRole("link", { name: "Help" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Welcome to scanit" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Welcome to shelfit" })).toBeVisible();
   await page.getByRole("link", { name: "Skip tour" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Kits" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Boxes" })).toBeVisible();
 });
 
 test("Not now puts the offer away for good", async ({ page }) => {
-  await page.goto("/");
+  await start(page);
   await offer(page).getByRole("button", { name: "Not now" }).click();
   await expect(offer(page)).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("heading", { level: 1, name: "Kits" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Boxes" })).toBeVisible();
   await expect(offer(page)).toHaveCount(0);
 });
 

@@ -4,208 +4,128 @@ process.env.TZ = "UTC";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
-import { KitRecord } from "../../src/kit-record.js";
+import { InventoryRecord } from "../../src/inventory-record.js";
 import { buildExport, encodeXlsx, exportFileName } from "../../src/export-builder.js";
 
+const HATCHET = "9781416936473";
+const ODYSSEY = "9780140449136";
+
+/** A book sale: Box 1 with Hatchet (2 copies), The Odyssey and an untitled Book; an empty Box 2. */
 function sampleRecord() {
-  const record = new KitRecord();
-  const { kit: radios } = record.createKit("Radio Cache 3", "2026-11-20T16:00:00.000Z");
-  record.addItem(radios.id, "SN-001", "2026-11-26T17:05:00.000Z");
-  record.addItem(radios.id, "SN-002", "2026-11-26T17:09:30.000Z");
-  record.createKit("EOC Laptops", "2026-11-21T09:15:00.000Z");
+  const record = new InventoryRecord();
+  record.setPurpose("sale"); // Fields: Condition, Price, Category
+  const [condition, price] = record.fields().map(f => f.id);
+  const { collection: box } = record.createCollection("Box 1", "2026-11-20T16:00:00.000Z");
+  record.addBook(box.id, { isbn: HATCHET, values: { [condition]: "Good", [price]: "2.00" },
+    details: { title: "Hatchet", author: "Gary Paulsen", publisher: "Simon & Schuster", year: "2007" } }, "2026-11-30T17:05:00.000Z");
+  record.scanIsbn(box.id, HATCHET, "2026-11-30T17:06:00.000Z");
+  record.addBook(box.id, { isbn: "9780439023528" }, "2026-11-30T17:07:00.000Z"); // not looked up yet: untitled
+  record.addBook(box.id, { isbn: ODYSSEY, details: { title: "The Odyssey", author: "Homer", year: "c. 2003" } },
+    "2026-11-30T17:08:00.000Z");
+  record.createCollection("Box 2", "2026-11-21T09:15:00.000Z");
   return record;
 }
 
-test("an Export has a Summary sheet first, then one sheet per Kit", () => {
-  const sheets = buildExport(sampleRecord()).sheets;
-  assert.deepEqual(sheets.map(s => s.name), ["Summary", "Radio Cache 3", "EOC Laptops"]);
+test("an Export has a Summary sheet first, then one sheet per Collection", () => {
+  assert.deepEqual(buildExport(sampleRecord()).sheets.map(s => s.name), ["Summary", "Box 1", "Box 2"]);
 });
 
-test("an Export of chosen Kits has only those in the Summary and as sheets, in Kit order", () => {
+test("the Summary lists each Collection (under the Purpose's word) with Books, total Copies and Notes", () => {
   const record = sampleRecord();
-  const { kit: third } = record.createKit("Spares", "2026-11-22T09:15:00.000Z");
-  const [radios] = record.kits();
-  const sheets = buildExport(record, [third.id, radios.id]).sheets;
-  assert.deepEqual(sheets.map(s => s.name), ["Summary", "Radio Cache 3", "Spares"]);
-  assert.deepEqual(sheets[0].rows.map(r => r[0]), ["Kit name", "Radio Cache 3", "Spares"]);
-});
-
-test("the Summary lists each Kit with its created date, Item count and Notes", () => {
-  const [summary] = buildExport(sampleRecord()).sheets;
-  assert.deepEqual(summary.rows, [
-    ["Kit name", "Created", "Item count", "Notes"],
-    ["Radio Cache 3", new Date("2026-11-20T16:00:00.000Z"), 2, ""],
-    ["EOC Laptops", new Date("2026-11-21T09:15:00.000Z"), 0, ""],
+  record.setCollectionNotes(record.collections()[0].id, "Church drive");
+  assert.deepEqual(buildExport(record).sheets[0].rows, [
+    ["Box name", "Created", "Books", "Copies", "Notes"],
+    ["Box 1", new Date("2026-11-20T16:00:00.000Z"), 3, 4, "Church drive"],
+    ["Box 2", new Date("2026-11-21T09:15:00.000Z"), 0, 0, ""],
   ]);
 });
 
-test("Kit Notes go at the top of the Kit sheet, one row per line, then a blank row, then the table", () => {
-  const record = sampleRecord();
-  const radios = record.kits()[0];
-  record.setKitNotes(radios.id, "Shelf B2\nTwo batteries missing");
-  const [summary, sheet, laptops] = buildExport(record).sheets;
+test("a Collection sheet lists Books by Title, untitled last, with details, Copies, Fields and first scanned", () => {
+  const sheet = buildExport(sampleRecord()).sheets[1];
   assert.deepEqual(sheet.rows, [
-    ["Shelf B2"],
-    ["Two batteries missing"],
-    [],
-    ["Serial", "Scanned at"],
-    ["SN-001", new Date("2026-11-26T17:05:00.000Z")],
-    ["SN-002", new Date("2026-11-26T17:09:30.000Z")],
+    ["ISBN", "Title", "Author", "Publisher", "Year", "Copies", "Condition", "Price", "Category", "First scanned"],
+    [HATCHET, "Hatchet", "Gary Paulsen", "Simon & Schuster", 2007, 2, "Good", "2.00", "", new Date("2026-11-30T17:05:00.000Z")],
+    [ODYSSEY, "The Odyssey", "Homer", "", "c. 2003", 1, "", "", "", new Date("2026-11-30T17:08:00.000Z")],
+    ["9780439023528", "", "", "", "", 1, "", "", "", new Date("2026-11-30T17:07:00.000Z")],
   ]);
-  assert.equal(sheet.headerRow, 3);
-  assert.equal(summary.rows[1][3], "Shelf B2\nTwo batteries missing");
-  assert.equal(laptops.headerRow, 0, "a Kit without Notes starts with the table");
+  assert.equal(sheet.headerRow, 0);
 });
 
-test("blank lines inside Notes are left out, so the only blank row is the one before the table", () => {
+test("an Export of chosen Collections has only those, in the order they were created", () => {
   const record = sampleRecord();
-  record.setKitNotes(record.kits()[0].id, "Shelf B2  \n\n   \nTwo batteries missing");
+  const { collection: third } = record.createCollection("Box 3", "2026-11-22T09:15:00.000Z");
+  const [first] = record.collections();
+  const sheets = buildExport(record, [third.id, first.id]).sheets;
+  assert.deepEqual(sheets.map(s => s.name), ["Summary", "Box 1", "Box 3"]);
+});
+
+test("Notes go at the top of the sheet, one row per line without blank ones, then a blank row, then the table", () => {
+  const record = sampleRecord();
+  record.setCollectionNotes(record.collections()[0].id, "Fiction  \n\nFrom the church drive");
   const sheet = buildExport(record).sheets[1];
-  assert.deepEqual(sheet.rows.slice(0, 4), [["Shelf B2"], ["Two batteries missing"], [], ["Serial", "Scanned at"]]);
+  assert.deepEqual(sheet.rows.slice(0, 4).map(r => r.slice(0, 2)), [["Fiction"], ["From the church drive"], [], ["ISBN", "Title"]]);
+  assert.equal(sheet.headerRow, 3);
 });
 
-test("text with line breaks is set to wrap; other cells are not", async () => {
+test("the file is named shelfit with the local date", () => {
+  assert.equal(exportFileName(new Date(2026, 10, 30, 23, 59)), "shelfit-2026-11-30.xlsx");
+  assert.equal(exportFileName(new Date(2027, 0, 3, 0, 1)), "shelfit-2027-01-03.xlsx");
+});
+
+test("in the workbook, ISBNs are text with every digit, Year and Copies are numbers, headers bold", async () => {
   const record = sampleRecord();
-  const radios = record.kits()[0];
-  record.setKitNotes(radios.id, "Shelf B2\nTwo batteries missing");
-  record.addItem(radios.id, "Make: Motorola\nSerial: 475CTV1293", "2026-11-26T17:20:00.000Z");
+  record.setCollectionNotes(record.collections()[0].id, "Fiction\nShelf B");
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(encodeXlsx(buildExport(record)));
+  const sheet = book.getWorksheet("Box 1");
+  assert.equal(sheet.getCell("A1").value, "Fiction");
+  assert.equal(sheet.getCell("A4").value, "ISBN");
+  assert.equal(sheet.getCell("A4").font?.bold, true);
+  assert.equal(sheet.getCell("A5").value, HATCHET);
+  assert.equal(typeof sheet.getCell("A5").value, "string");
+  assert.equal(sheet.getCell("E5").value, 2007);
+  assert.equal(sheet.getCell("F5").value, 2);
+  assert.deepEqual(sheet.getCell("J5").value, new Date("2026-11-30T17:05:00.000Z"));
+  assert.match(sheet.getCell("J5").numFmt, /yyyy-mm-dd hh:mm/);
   const summary = book.getWorksheet("Summary");
-  assert.equal(summary.getCell("D2").value, "Shelf B2\nTwo batteries missing");
-  assert.equal(summary.getCell("D2").alignment?.wrapText, true);
-  assert.equal(summary.getCell("A2").alignment?.wrapText, undefined);
-  const sheet = book.getWorksheet("Radio Cache 3");
-  assert.equal(sheet.getCell("A7").value, "Make: Motorola\nSerial: 475CTV1293");
-  assert.equal(sheet.getCell("A7").alignment?.wrapText, true);
-  assert.equal(sheet.getCell("A5").alignment?.wrapText, undefined);
+  assert.equal(summary.getCell("B2").value instanceof Date, true);
+  assert.equal(summary.getCell("E2").value, "Fiction\nShelf B");
+  assert.equal(summary.getCell("E2").alignment?.wrapText, true);
 });
 
-test("in the workbook, the table header under the Notes is the bold row", async () => {
-  const record = sampleRecord();
-  record.setKitNotes(record.kits()[0].id, "Shelf B2");
+test("text that looks like XML or a number is kept exactly as typed", async () => {
+  const record = new InventoryRecord();
+  const { collection } = record.createCollection("Odd & <Ends>", "2026-11-20T16:00:00.000Z");
+  record.addBook(collection.id, { details: { title: "<b>Bold</b> & 0012" } }, "2026-11-30T17:05:00.000Z");
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(encodeXlsx(buildExport(record)));
-  const radios = book.getWorksheet("Radio Cache 3");
-  assert.equal(radios.getCell("A1").value, "Shelf B2");
-  assert.equal(radios.getCell("A1").font?.bold, undefined);
-  assert.equal(radios.getRow(2).cellCount, 0);
-  assert.equal(radios.getCell("A3").value, "Serial");
-  assert.equal(radios.getCell("A3").font?.bold, true);
-  assert.equal(book.getWorksheet("Summary").getCell("D2").value, "Shelf B2");
+  assert.equal(book.getWorksheet("Odd & <Ends>").getCell("B2").value, "<b>Bold</b> & 0012");
 });
 
-test("a Kit sheet has a Serial / Scanned at header and one row per Item in scan order", () => {
-  const sheets = buildExport(sampleRecord()).sheets;
-  assert.deepEqual(sheets[1].rows, [
-    ["Serial", "Scanned at"],
-    ["SN-001", new Date("2026-11-26T17:05:00.000Z")],
-    ["SN-002", new Date("2026-11-26T17:09:30.000Z")],
-  ]);
-  assert.deepEqual(sheets[2].rows, [["Serial", "Scanned at"]]);
-});
-
-test("the file is named with the local date", () => {
-  assert.equal(exportFileName(new Date(2026, 10, 26, 23, 59)), "scanit-2026-11-26.xlsx");
-  assert.equal(exportFileName(new Date(2027, 0, 3, 0, 1)), "scanit-2027-01-03.xlsx");
-});
-
-// The sheet names an Export gets for Kits with these names.
-function sheetNamesFor(kitNames) {
-  const record = new KitRecord();
-  for (const name of kitNames) record.createKit(name, "2026-11-20T16:00:00.000Z");
+// The sheet names an Export gets for Collections with these names.
+function sheetNamesFor(names, purpose = "other") {
+  const record = new InventoryRecord();
+  record.setPurpose(purpose);
+  for (const name of names) record.createCollection(name, "2026-11-20T16:00:00.000Z");
   return buildExport(record).sheets.map(s => s.name);
 }
 
 test("sheet names lose the characters Excel forbids", () => {
-  assert.deepEqual(sheetNamesFor(["Cage: A/B [old]?*\\"]), ["Summary", "Cage AB old"]);
+  assert.deepEqual(sheetNamesFor(["Box: A/B [old]?*\\"]), ["Summary", "Box AB old"]);
 });
 
 test("sheet names are cut to Excel's 31-character limit", () => {
   assert.deepEqual(sheetNamesFor(["A".repeat(40)]), ["Summary", "A".repeat(31)]);
 });
 
-test("duplicate sheet names, including a Kit named Summary or History, get a numbered suffix", () => {
+test("duplicate sheet names, including a Collection named Summary or History, get a numbered suffix", () => {
   assert.deepEqual(
-    sheetNamesFor(["Radios", "radios", "Summary", "history", "B".repeat(35), "B".repeat(31)]),
-    ["Summary", "Radios", "radios (2)", "Summary (2)", "history (2)", "B".repeat(31), "B".repeat(27) + " (2)"],
+    sheetNamesFor(["Fiction", "fiction", "Summary", "history", "B".repeat(35), "B".repeat(31)]),
+    ["Summary", "Fiction", "fiction (2)", "Summary (2)", "history (2)", "B".repeat(31), "B".repeat(27) + " (2)"],
   );
 });
 
-test("a name that cleans to nothing still gets a usable sheet name", () => {
-  assert.deepEqual(sheetNamesFor(["[]", "'Quoted'"]), ["Summary", "Kit", "Quoted"]);
-});
-
-test("the encoded bytes open as a workbook with the same sheets and cells", async () => {
-  const bytes = encodeXlsx(buildExport(sampleRecord()));
-  const book = new ExcelJS.Workbook();
-  await book.xlsx.load(bytes);
-  assert.deepEqual(book.worksheets.map(s => s.name), ["Summary", "Radio Cache 3", "EOC Laptops"]);
-
-  const summary = book.getWorksheet("Summary");
-  assert.deepEqual(summary.getRow(1).values.slice(1), ["Kit name", "Created", "Item count", "Notes"]);
-  assert.equal(summary.getCell("A2").value, "Radio Cache 3");
-  assert.deepEqual(summary.getCell("B2").value, new Date("2026-11-20T16:00:00.000Z"));
-  assert.equal(summary.getCell("C2").value, 2);
-  assert.equal(summary.getCell("C3").value, 0);
-
-  const radios = book.getWorksheet("Radio Cache 3");
-  assert.deepEqual(radios.getRow(1).values.slice(1), ["Serial", "Scanned at"]);
-  assert.equal(radios.getCell("A2").value, "SN-001");
-  assert.deepEqual(radios.getCell("B3").value, new Date("2026-11-26T17:09:30.000Z"));
-  assert.match(radios.getCell("B2").numFmt, /yyyy-mm-dd hh:mm/);
-  assert.equal(radios.rowCount, 3);
-});
-
-test("text that looks like XML or a number is kept exactly as typed", async () => {
-  const record = new KitRecord();
-  const { kit } = record.createKit("Tom & Jerry <kit>", "2026-11-20T16:00:00.000Z");
-  record.addItem(kit.id, "0012345678905", "2026-11-26T17:05:00.000Z");
-  record.addItem(kit.id, 'S/N "A" & <B>', "2026-11-26T17:06:00.000Z");
-  const book = new ExcelJS.Workbook();
-  await book.xlsx.load(encodeXlsx(buildExport(record)));
-  const sheet = book.getWorksheet("Tom & Jerry <kit>");
-  assert.equal(sheet.getCell("A2").value, "0012345678905");
-  assert.equal(sheet.getCell("A3").value, 'S/N "A" & <B>');
-});
-
-test("the code format an Item was read from isn't exported", () => {
-  const record = new KitRecord();
-  const { kit } = record.createKit("K", "2026-11-20T16:00:00.000Z");
-  record.addItem(kit.id, "K9P2207731", "2026-11-26T17:05:00.000Z", { format: "code_128" });
-  assert.deepEqual(buildExport(record).sheets[1].rows, [
-    ["Serial", "Scanned at"],
-    ["K9P2207731", new Date("2026-11-26T17:05:00.000Z")],
-  ]);
-});
-
-test("a Kit sheet shows each Field in Settings order, between Serial and Scanned at", () => {
-  const record = new KitRecord();
-  const make = record.addField("Make").field.id;
-  const model = record.addField("Model").field.id;
-  const condition = record.addField("Condition").field.id;
-  record.moveField(condition, 0);
-  const { kit } = record.createKit("Radios", "2026-11-20T16:00:00.000Z");
-  record.addItem(kit.id, "SN-1", "2026-11-26T17:05:00.000Z", { values: { [make]: "Motorola", [model]: "APX 6000" } });
-  record.addItem(kit.id, "SN-2", "2026-11-26T17:06:00.000Z", { values: { [condition]: "Good" } });
-  assert.deepEqual(buildExport(record).sheets[1].rows, [
-    ["Serial", "Condition", "Make", "Model", "Scanned at"],
-    ["SN-1", "", "Motorola", "APX 6000", new Date("2026-11-26T17:05:00.000Z")],
-    ["SN-2", "Good", "", "", new Date("2026-11-26T17:06:00.000Z")],
-  ]);
-});
-
-test("blank Field values are empty cells in the workbook", async () => {
-  const record = new KitRecord();
-  const make = record.addField("Make").field.id;
-  record.addField("Model");
-  const { kit } = record.createKit("Radios", "2026-11-20T16:00:00.000Z");
-  record.addItem(kit.id, "SN-1", "2026-11-26T17:05:00.000Z", { values: { [make]: "Motorola" } });
-  const book = new ExcelJS.Workbook();
-  await book.xlsx.load(encodeXlsx(buildExport(record)));
-  const sheet = book.getWorksheet("Radios");
-  assert.deepEqual(sheet.getRow(1).values.slice(1), ["Serial", "Make", "Model", "Scanned at"]);
-  assert.equal(sheet.getCell("B2").value, "Motorola");
-  assert.equal(sheet.getCell("C2").value, null);
-  assert.deepEqual(sheet.getCell("D2").value, new Date("2026-11-26T17:05:00.000Z"));
+test("a name that cleans to nothing gets the Purpose's word as its sheet name", () => {
+  assert.deepEqual(sheetNamesFor(["[]", "'Quoted'"]), ["Summary", "Collection", "Quoted"]);
+  assert.deepEqual(sheetNamesFor(["[]", "??"], "sale"), ["Summary", "Box", "Box (2)"]);
 });

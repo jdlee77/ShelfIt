@@ -1,7 +1,7 @@
-// Store: keeps the Kit record's JSON document in the browser's IndexedDB.
+// Store: keeps the Inventory record's JSON document in the browser's IndexedDB.
 // A thin adapter with no rules of its own; the whole document is saved after every change.
 
-const DB_NAME = "scanit";
+const DB_NAME = "shelfit";
 const OBJECT_STORE = "documents";
 const KEY = "record";
 

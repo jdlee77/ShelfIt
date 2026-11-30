@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues live in GitHub Issues on jdlee77/scanit. See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues on jdlee77/shelfit. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

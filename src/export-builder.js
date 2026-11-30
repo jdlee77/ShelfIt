@@ -1,4 +1,4 @@
-// Export builder: turns the Kit record into workbook content (sheets of rows),
+// Export builder: turns the Inventory record into workbook content (sheets of rows),
 // then encodes that content as .xlsx bytes. Runs offline in the browser and in Node.
 // The only library is fflate (vendored), which zips the parts; the workbook XML is written here.
 import { zipSync, strToU8 } from "../vendor/fflate-0.8.3.js";
@@ -9,51 +9,63 @@ const SUMMARY = "Summary";
 const MAX_SHEET_NAME = 31;
 // Excel won't open a sheet name containing these, or one that starts or ends with an apostrophe.
 const FORBIDDEN = /[:\\/?*[\]]/g;
-// Names no Kit sheet may take (compared without regard to case):
+// Names no Collection sheet may take (compared without regard to case):
 // our own Summary sheet, and "History", which Excel reserves.
 const TAKEN_NAMES = [SUMMARY, "History"];
+const byTitle = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
 /**
- * Workbook content for the Export of the Kits with these ids (all Kits if left out), in Kit order:
- * { sheets: [{ name, rows, headerRow }] }.
- * Cells are text, numbers or Dates; headerRow is the index of the row shown in bold.
- * A Kit with Notes has them at the top of its sheet, one row per line, then a blank row, then the table.
- * Text with line breaks (Notes in the Summary, multi-line Serials) is set to wrap in Excel.
+ * Workbook content for the Export of the Collections with these ids (all if left out), in the
+ * order they were created: { sheets: [{ name, rows, headerRow }] }.
+ * Cells are text, numbers or Dates; headerRow is the index of the row shown in bold. ISBNs are
+ * text, so Excel shows every digit. A Collection with Notes has them at the top of its sheet, one
+ * row per line, then a blank row, then the table. Books are listed by Title, untitled ones last in
+ * scan order. Text with line breaks (such as Notes in the Summary) is set to wrap in Excel.
  */
-export function buildExport(record, kitIds) {
-  const included = kitIds && new Set(kitIds);
-  const kits = record.kits().filter(k => !included || included.has(k.id));
-  const names = sheetNames(kits.map(k => k.name));
+export function buildExport(record, collectionIds) {
+  const included = collectionIds && new Set(collectionIds);
+  const collections = record.collections().filter(c => !included || included.has(c.id));
+  const word = record.collectionWord().one;
+  const names = sheetNames(collections.map(c => c.name), word);
+  const copiesIn = c => c.books.reduce((total, b) => total + b.copies, 0);
   const summary = {
     name: names[0],
     headerRow: 0,
-    rows: [["Kit name", "Created", "Item count", "Notes"],
-      ...kits.map(k => [k.name, new Date(k.createdAt), k.items.length, k.notes ?? ""])],
+    rows: [[`${word} name`, "Created", "Books", "Copies", "Notes"],
+      ...collections.map(c => [c.name, new Date(c.createdAt), c.books.length, copiesIn(c), c.notes ?? ""])],
   };
   const fields = record.fields();
-  const kitSheets = kits.map((kit, i) => {
+  const sheets = collections.map((collection, i) => {
     // Blank lines inside the Notes are left out, so the only blank row is the one before the table.
-    const lines = (kit.notes ?? "").split("\n").map(line => line.trim()).filter(Boolean);
+    const lines = (collection.notes ?? "").split("\n").map(line => line.trim()).filter(Boolean);
     const notes = lines.length ? [...lines.map(line => [line]), []] : [];
+    const titled = collection.books.filter(b => b.details.title).sort((a, b) => byTitle(a.details.title, b.details.title));
+    const untitled = collection.books.filter(b => !b.details.title);
     return {
       name: names[i + 1],
       headerRow: notes.length,
       rows: [
         ...notes,
-        ["Serial", ...fields.map(f => f.name), "Scanned at"],
-        ...kit.items.map(item => [item.serial, ...fields.map(f => item.values?.[f.id] ?? ""), new Date(item.scannedAt)]),
+        ["ISBN", "Title", "Author", "Publisher", "Year", "Copies", ...fields.map(f => f.name), "First scanned"],
+        ...[...titled, ...untitled].map(book => [
+          book.isbn ?? "", book.details.title, book.details.author, book.details.publisher, yearCell(book.details.year),
+          book.copies, ...fields.map(f => book.values?.[f.id] ?? ""), new Date(book.firstScannedAt),
+        ]),
       ],
     };
   });
-  return { sheets: [summary, ...kitSheets] };
+  return { sheets: [summary, ...sheets] };
 }
 
-// "Summary" followed by a sheet name for each Kit name, cleaned to fit Excel's rules and made unique.
-function sheetNames(kitNames) {
+/** A plain four-digit year as a number (so Excel can sort and filter it); anything else as typed. */
+const yearCell = year => (/^\d{4}$/.test(year) ? Number(year) : year);
+
+// "Summary" followed by a sheet name for each Collection name, cleaned to fit Excel's rules and made unique.
+function sheetNames(collectionNames, fallback) {
   const taken = new Set(TAKEN_NAMES.map(n => n.toLowerCase()));
   const names = [SUMMARY];
-  for (const kitName of kitNames) {
-    const base = cleanSheetName(kitName);
+  for (const collectionName of collectionNames) {
+    const base = cleanSheetName(collectionName, fallback);
     let name = base;
     for (let n = 2; taken.has(name.toLowerCase()); n++) {
       const suffix = ` (${n})`;
@@ -65,14 +77,14 @@ function sheetNames(kitNames) {
   return names;
 }
 
-function cleanSheetName(name) {
+function cleanSheetName(name, fallback) {
   const clean = String(name).replace(FORBIDDEN, "").replace(/\s+/g, " ").trim()
     .replace(/^'+|'+$/g, "").trim().slice(0, MAX_SHEET_NAME).trim();
-  return clean || "Kit";
+  return clean || fallback;
 }
 
-/** File name for an Export made on the given (local) date, e.g. scanit-2026-11-26.xlsx. */
-export const exportFileName = date => `scanit-${dateStamp(date)}.xlsx`;
+/** File name for an Export made on the given (local) date, e.g. shelfit-2026-11-30.xlsx. */
+export const exportFileName = date => `shelfit-${dateStamp(date)}.xlsx`;
 
 // ---- .xlsx encoding -------------------------------------------------------
 
@@ -192,12 +204,12 @@ function rootRels() {
 // Document properties: optional in the format, but some spreadsheet apps expect them.
 function coreProps() {
   return '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
-    + 'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>scanit</dc:creator></cp:coreProperties>';
+    + 'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>shelfit</dc:creator></cp:coreProperties>';
 }
 
 function appProps() {
   return '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">'
-    + "<Application>scanit</Application></Properties>";
+    + "<Application>shelfit</Application></Properties>";
 }
 
 function contentTypes(sheetCount) {

@@ -30,12 +30,12 @@ function pngSize(file) {
   return `${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`;
 }
 
-test("the manifest makes scanit installable: name, standalone, colours and real icons", () => {
+test("the manifest makes shelfit installable: name, standalone, colours and real icons", () => {
   const manifest = JSON.parse(readFileSync(join(ROOT, "manifest.webmanifest"), "utf8"));
-  assert.equal(manifest.name, "scanit");
+  assert.equal(manifest.name, "shelfit");
   assert.equal(manifest.display, "standalone");
   assert.equal(manifest.start_url, "./");
-  assert.equal(manifest.theme_color, "#1f4e79");
+  assert.equal(manifest.theme_color, "#2f6b3b");
   const sizes = manifest.icons.map(i => i.sizes);
   assert.ok(sizes.includes("192x192") && sizes.includes("512x512"), "needs 192 and 512 pixel icons");
   assert.ok(manifest.icons.some(i => i.purpose === "maskable"), "needs a maskable icon for Android");

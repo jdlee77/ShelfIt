@@ -1,11 +1,11 @@
 // Working offline and keeping data: starts the service worker (sw.js), which keeps every app file
-// on the phone, and asks the browser to keep scanit's stored data. Neither is required: if either
-// is unavailable or refused, scanit still works, it just needs a connection to open.
+// on the phone, and asks the browser to keep shelfit's stored data. Neither is required: if either
+// is unavailable or refused, shelfit still works, it just needs a connection to open.
 
 // What startOffline found.
 export const READY = "ready";
 export const UPDATING = "updating"; // a new version is taking over; the page reloads by itself
-export const UNAVAILABLE = "unavailable"; // no service worker here: scanit needs a connection to open
+export const UNAVAILABLE = "unavailable"; // no service worker here: shelfit needs a connection to open
 
 const TAKE_OVER = "take over"; // the message sw.js listens for; keep the two the same
 const TAKE_OVER_WAIT_MS = 3000;
@@ -13,7 +13,7 @@ const TAKE_OVER_WAIT_MS = 3000;
 /**
  * Start the service worker. When a new version is waiting from an earlier visit, ask it to take
  * over and resolve to UPDATING: the page reloads once by itself, before anything is drawn, so
- * nothing typed is lost. If it doesn't take over in time (say another scanit window is open), carry
+ * nothing typed is lost. If it doesn't take over in time (say another shelfit window is open), carry
  * on with this version.
  * isSafeToSwitch: a function saying whether reloading now would lose nothing (no form half filled
  * in, no camera running); checked when the app comes back on screen, since a home-screen app is
@@ -35,7 +35,7 @@ export async function startOffline({ isSafeToSwitch }) {
     });
     return READY;
   } catch (error) {
-    console.warn("scanit can't work offline in this browser:", error);
+    console.warn("shelfit can't work offline in this browser:", error);
     return UNAVAILABLE;
   }
 }
@@ -62,12 +62,12 @@ async function takeOver(registration) {
   return true;
 }
 
-/** Ask the browser to keep scanit's stored data rather than clear it to save space. True if it will. */
+/** Ask the browser to keep shelfit's stored data rather than clear it to save space. True if it will. */
 export async function keepStoredData() {
   try {
     if (await navigator.storage?.persisted?.()) return true;
     return Boolean(await navigator.storage?.persist?.());
   } catch {
-    return false; // refused or unsupported: scanit works the same, the Export reminder still applies
+    return false; // refused or unsupported: shelfit works the same, the Export reminder still applies
   }
 }

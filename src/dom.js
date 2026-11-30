@@ -13,8 +13,8 @@ export function messageLine(message) {
   return el("p", { role: "alert", class: message ? "error" : "error hidden" }, message ?? "");
 }
 
-/** "1 Item", "3 Items". */
-export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** "1 Book", "3 Books", "2 copies". */
+export const plural = (n, word) => `${n} ${n === 1 ? word : /[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : `${word}s`}`;
 
 /**
  * A question asked on the page (never a browser pop-up), with a yes and a no button.

@@ -1,20 +1,20 @@
-// Runs once before the app tests: makes the video that Chromium's fake camera plays,
-// from pictures of codes cut out of the printed test sheet (tests/fixtures/codes).
+// Runs once before the app tests: makes the video that Chromium's fake camera plays, from ISBN
+// barcodes of real books (tests/fixtures/books) and a shop barcode that isn't an ISBN.
 // The video loops: each code is held in view for 4 seconds, with a blank second between.
 import { mkdirSync, openSync, writeSync, closeSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
 
 const here = new URL(".", import.meta.url).pathname;
-const codesDir = join(here, "..", "fixtures", "codes");
+const fixturesDir = join(here, "..", "fixtures");
 export const VIDEO_DIR = join(here, ".generated");
 export const SCAN_VIDEO = join(VIDEO_DIR, "scan-sequence.y4m");
 
-/** The codes the fake camera shows, in order. */
+/** The codes the fake camera shows, in order: Hatchet, The Odyssey, then a shop barcode. */
 export const SCAN_SEQUENCE = [
-  "Code128-K9P2207731.png",
-  "QRCode-Make-Motorola-Model-APX-6000-Serial-475C.png",
-  "EAN13-0036000291452.png",
+  "books/9781416936473.png",
+  "books/9780140449136.png",
+  "codes/EAN13-4006381333931.png",
 ];
 
 const WIDTH = 640, HEIGHT = 480, FPS = 4, HOLD_S = 4, GAP_S = 1;
@@ -25,7 +25,7 @@ export default async function makeFakeCameraVideo() {
   const page = await browser.newPage();
   const frames = [];
   for (const file of [...SCAN_SEQUENCE, null]) {
-    const dataUrl = file && `data:image/png;base64,${readFileSync(join(codesDir, file)).toString("base64")}`;
+    const dataUrl = file && `data:image/png;base64,${readFileSync(join(fixturesDir, file)).toString("base64")}`;
     const rgba = await page.evaluate(async ({ dataUrl, WIDTH, HEIGHT }) => {
       const canvas = Object.assign(document.createElement("canvas"), { width: WIDTH, height: HEIGHT });
       const ctx = canvas.getContext("2d");

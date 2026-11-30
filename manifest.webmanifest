@@ -1,13 +1,13 @@
 {
-  "name": "scanit",
-  "short_name": "scanit",
-  "description": "Record the equipment in a Kit by scanning each Item, then Export an Excel workbook.",
+  "name": "shelfit",
+  "short_name": "shelfit",
+  "description": "Count books by scanning their ISBNs, look up titles, then Export an Excel workbook.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f6f7f9",
-  "theme_color": "#1f4e79",
+  "theme_color": "#2f6b3b",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

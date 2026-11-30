@@ -1,14 +1,14 @@
-// Service worker: keeps every app file on the phone, so scanit opens, scans and exports with no
+// Service worker: keeps every app file on the phone, so shelfit opens, scans and exports with no
 // signal (in cages, basements and trailers). The list of files and the version are in app-files.js.
 //
 // Updates: when app-files.js changes (a new APP_VERSION), the phone fetches the new files in the
 // background while the old version keeps running. The new version takes over only when the page
-// asks (see src/offline.js) and no other scanit window is open, or once every scanit window has
-// closed, so a running page never loads files from a different version. Kits are in IndexedDB,
+// asks (see src/offline.js) and no other shelfit window is open, or once every shelfit window has
+// closed, so a running page never loads files from a different version. Collections are in IndexedDB,
 // not in these caches, so an update never touches them.
 importScripts("app-files.js");
 
-const CACHE = `scanit-${self.APP_VERSION}`;
+const CACHE = `shelfit-${self.APP_VERSION}`;
 const TAKE_OVER = "take over"; // the message src/offline.js sends; keep the two the same
 
 self.addEventListener("install", event => {
@@ -28,7 +28,7 @@ self.addEventListener("install", event => {
 
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
-    for (const key of await caches.keys()) if (key.startsWith("scanit-") && key !== CACHE) await caches.delete(key);
+    for (const key of await caches.keys()) if (key.startsWith("shelfit-") && key !== CACHE) await caches.delete(key);
     await self.clients.claim(); // look after the page that installed us, without a reload
   })());
 });
@@ -36,7 +36,7 @@ self.addEventListener("activate", event => {
 self.addEventListener("message", event => {
   if (event.data !== TAKE_OVER) return;
   event.waitUntil((async () => {
-    // Another open scanit window would be left running old code against new files: wait instead.
+    // Another open shelfit window would be left running old code against new files: wait instead.
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     if (windows.length <= 1) await self.skipWaiting();
   })());
@@ -47,7 +47,7 @@ self.addEventListener("fetch", event => {
   if (request.method !== "GET" || new URL(request.url).origin !== location.origin) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    // Any page address (scanit's screens are all one page) opens the saved index.html.
+    // Any page address (shelfit's screens are all one page) opens the saved index.html.
     const saved = request.mode === "navigate"
       ? await cache.match("index.html")
       : await cache.match(request, { ignoreSearch: true });

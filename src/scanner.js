@@ -1,6 +1,6 @@
 // Scanner: the camera, the code reader and the scanning controls, lifted from the prototype on the
 // prototype/scan-test branch (see VERDICT.md there). It reads codes from the live camera and from
-// photos and reports each read as { format, raw }. It knows nothing about Kits or Items.
+// photos and reports each read as { format, raw }. It knows nothing about Collections or Books.
 //
 // What made the prototype work on real phones, kept here:
 // - open the camera once, falling back to simpler requests if the phone refuses one;
@@ -9,14 +9,16 @@
 // - an automatic still shot after 2.5 s without a read, and a still shot on tap;
 // - zoom starting at 2×; ZXing (zxing-wasm 3.1.6, vendored) plus the phone's built-in reader.
 import {
-  FORMAT_IDS, STRATEGIES, RepeatFilter, aimRect, closeUpCamera, formatId, sharpen, stillShotDue,
+  STRATEGIES, RepeatFilter, aimRect, closeUpCamera, formatId, sharpen, stillShotDue,
 } from "./scan-reading.js";
 import { el } from "./dom.js";
 
 const AIM_INSET = { top: 0.25, side: 0.08 };
+// Books carry their ISBN as an EAN-13 barcode, so that's the only kind read: faster, and no price
+// stickers or library labels read by mistake.
+const BOOK_FORMATS = ["ean_13"];
 const READER_OPTIONS = {
-  formats: ["UPCA", "UPCE", "EAN13", "EAN8", "Code128", "Code39", "Code93", "Codabar", "ITF",
-    "QRCode", "MicroQRCode", "DataMatrix", "PDF417", "Aztec"],
+  formats: ["EAN13"],
   tryHarder: true, tryRotate: true, tryInvert: true, tryDownscale: true, maxNumberOfSymbols: 1,
 };
 const WASM_URL = new URL("../vendor/zxing_reader-3.1.6.wasm", import.meta.url).href;
@@ -24,7 +26,7 @@ const START_ZOOM = 2;
 const FRAME_GAP_MS = 60;
 const PAUSE_AFTER_READ_MS = 1200;
 const CAMERA_RELEASE_MS = 500; // a phone needs a moment between closing the camera and opening it again
-const HINT = "Fit the code inside the box · tap the picture for a still shot";
+const HINT = "Fit the barcode inside the box · tap the picture for a still shot";
 const FLASH_MS = 250; // how long the camera view stays up after a read, so the flash is seen
 
 // ---- Code reader -------------------------------------------------------------
@@ -39,7 +41,7 @@ function loadReader() {
     try {
       if ("BarcodeDetector" in window) {
         const supported = await BarcodeDetector.getSupportedFormats();
-        const formats = FORMAT_IDS.filter(f => supported.includes(f));
+        const formats = BOOK_FORMATS.filter(f => supported.includes(f));
         if (formats.length) native = new BarcodeDetector({ formats });
       }
     } catch { /* no built-in reader: ZXing alone is fine */ }
@@ -122,7 +124,7 @@ const isPermissionRefusal = error => error.name === "NotAllowedError" || error.n
 
 /** What to tell the user when the camera won't start, and what to do next. */
 function cameraProblem(error) {
-  const fallback = "Meanwhile you can use Take a photo below, or go back and type the Serial in.";
+  const fallback = "Meanwhile you can use Take a photo below, or go back and type the ISBN or title in.";
   if (!error) return `This browser can't open the camera from a web page. ${fallback}`;
   if (isPermissionRefusal(error)) {
     return "Camera permission was refused. To scan, allow the camera for this site: on iPhone, open Settings, "
@@ -169,11 +171,11 @@ export function createScanner({ onRead }) {
     prepareSound();
     ui.hint.textContent = HINT;
     loadReader().catch(() => showProblem(
-      "The code reader didn't load. Reload the page and try again. Meanwhile you can type the Serial in."));
+      "The code reader didn't load. Reload the page and try again. Meanwhile you can type the ISBN or title in."));
     if (!stream) {
       if (!(await openCamera())) return;
     } else {
-      await ui.video.play().catch(() => {}); // re-shown after the Item form
+      await ui.video.play().catch(() => {}); // re-shown after the Book form
     }
     repeats.stillSeen(Date.now());
     lastActivity = Date.now();

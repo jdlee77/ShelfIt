@@ -1,10 +1,15 @@
-// App shell: draws the screens and passes every tap to the Kit record,
+// App shell: draws the screens and passes every tap to the Inventory record,
 // then saves the record with the Store after every change.
-import { KitRecord, REFUSED, NEEDS_CONFIRMING, NOT_EXPORTED, EXPORTED, CHANGED_SINCE_EXPORT } from "./kit-record.js";
+import {
+  InventoryRecord, REFUSED, COPY_ADDED, NEW_BOOK, LOOKUP_PENDING, LOOKUP_FOUND, LOOKUP_NOT_FOUND,
+  NOT_EXPORTED, EXPORTED, CHANGED_SINCE_EXPORT,
+} from "./inventory-record.js";
 import { openStore } from "./store.js";
 import { buildExport, encodeXlsx, exportFileName, XLSX_TYPE } from "./export-builder.js";
 import { createScanner } from "./scanner.js";
-import { formatName, isProductCode } from "./scan-reading.js";
+import { lookUpIsbn, FOUND, NOT_FOUND } from "./lookup.js";
+import { toIsbn13 } from "./isbn.js";
+import { PURPOSES } from "./purposes.js";
 import { settingsScreen } from "./settings-screen.js";
 import { shareOrDownload, downloadFile, SHARED, CANCELLED, SHARE_FAILED } from "./files.js";
 import { el, messageLine, plural, question } from "./dom.js";
@@ -17,19 +22,21 @@ const main = document.querySelector("main");
 let store;
 let record;
 let scanner;
-// While adding Items to a Kit: { kitId, by: "scan" | "typing", pending }.
-// pending: the Serial waiting in the Item form ({ raw, format, at } for a read; { raw: "" } when
-// typing), or null while the camera is looking.
+// While adding Books to a Collection: { collectionId, by: "scan" | "typing", pending, copyNotice }.
+// pending: what the Book form or the "not an ISBN" screen shows: { isbn, at, alsoIn } for a new
+// ISBN read, { notIsbn: text } for a code that isn't an ISBN, { typed: true } when typing; null
+// while the camera is looking. copyNotice: the last "now 3 copies" note, with what Undo needs.
 let adding = null;
-// A notice to show on the next screen drawn after leaving this one (e.g. "Deleted the Kit ...").
+// A notice to show on the next screen drawn after leaving this one (e.g. "Deleted the Box ...").
 let nextNotice = null;
+let lookingUp = false; // a round of Lookup for Books saved without signal is under way
 
-// How the Item form differs when scanning and when typing.
+// How the Book form differs when scanning and when typing.
 const ADDING_BY = {
-  scan: { saveAndNext: "Save & scan next", leave: "Back to camera", focusSerial: false,
+  scan: { saveAndNext: "Save & scan next", leave: "Back to camera",
     next: () => resumeScanning(), onLeave: () => resumeScanning() },
-  typing: { saveAndNext: "Save & type next", leave: "Cancel", focusSerial: true,
-    next: kitId => startTyping(kitId), onLeave: () => { stopAdding(); render(); } },
+  typing: { saveAndNext: "Save & type next", leave: "Cancel",
+    next: collectionId => startTyping(collectionId), onLeave: () => { stopAdding(); render(); } },
 };
 
 start();
@@ -39,129 +46,159 @@ async function start() {
   if (await startOffline({ isSafeToSwitch }) === UPDATING) return;
   try {
     store = await openStore();
-    record = KitRecord.fromJSON(await store.load());
+    record = InventoryRecord.fromJSON(await store.load());
   } catch (error) {
     main.replaceChildren(el("p", { role: "alert", class: "error" },
-      "scanit can't use this browser's storage, so nothing could be loaded or saved. "
+      "shelfit can't use this browser's storage, so nothing could be loaded or saved. "
       + "Try opening it in Safari or Chrome, outside a private window."));
     console.error(error);
     return;
   }
-  scanner = createScanner({ onRead: read => { adding.pending = read; render(); } });
+  scanner = createScanner({ onRead });
   addEventListener("hashchange", () => {
     stopAdding();
     render(nextNotice && { notice: nextNotice });
     nextNotice = null;
   });
-  // Don't leave the camera running when the phone switches to another app.
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden || adding?.by !== "scan") return;
+    if (!document.hidden) return lookUpMissing();
+    // Don't leave the camera running when the phone switches to another app.
+    if (adding?.by !== "scan") return;
     scanner.stop();
     if (!adding.pending) stopAdding();
     render();
   });
+  // Books saved without signal are looked up as soon as there's a connection again.
+  addEventListener("online", () => lookUpMissing());
   render();
+  lookUpMissing();
 }
 
-// ---- Screens ---------------------------------------------------------------
+// ---- Screens -------------------------------------------------------------------
 
 /** Draw the screen for the current address. message: an error to show, or { notice }. */
 function render(message) {
-  // #kit/<kit id>, #kit/<kit id>/details, #kit/<kit id>/item/<item id>
-  const [, kitId, page, itemId] = location.hash.match(/^#kit\/([^/]+)(?:\/(details|item)(?:\/([^/]+))?)?$/) ?? [];
-  const kit = kitId && record.kit(decodeURIComponent(kitId));
-  const item = kit && page === "item" && record.item(kit.id, decodeURIComponent(itemId ?? ""));
+  // #c/<collection id>, #c/<collection id>/details, #c/<collection id>/book/<book id>
+  const [, collectionId, page, bookId] = location.hash.match(/^#c\/([^/]+)(?:\/(details|book)(?:\/([^/]+))?)?$/) ?? [];
+  const collection = collectionId && record.collection(decodeURIComponent(collectionId));
+  const book = collection && page === "book" && record.book(collection.id, decodeURIComponent(bookId ?? ""));
   const tourStep = location.hash.match(/^#help(?:\/(\d+))?$/);
-  const screen = tourStep ? tourScreen(Number(tourStep[1] ?? 1))
+  const screen = tourStep ? tourScreen(Number(tourStep[1] ?? 1), record.collectionWord())
     : location.hash === "#settings" ? settingsScreen({ record, save, render, message })
     : location.hash === "#export" ? exportScreen(message)
-    : !kit ? kitListScreen(message)
-    : page === "details" ? kitDetailsScreen(kit, message)
-    : item ? itemEditScreen(kit, item, message)
-    : adding?.kitId !== kit.id ? kitScreen(kit, message)
-    : adding.pending ? itemFormScreen(kit, adding.pending, message)
-    : scanScreen(kit);
+    : !record.purpose() ? purposeScreen()
+    : !collection ? collectionListScreen(message)
+    : page === "details" ? collectionDetailsScreen(collection, message)
+    : book ? bookEditScreen(collection, book, message)
+    : adding?.collectionId !== collection.id ? collectionScreen(collection, message)
+    : adding.pending?.notIsbn !== undefined ? notIsbnScreen(collection, adding.pending.notIsbn)
+    : adding.pending ? bookFormScreen(collection, adding.pending, message)
+    : scanScreen(collection);
   main.replaceChildren(...screen);
   main.querySelector("[autofocus]")?.focus();
 }
 
-function kitListScreen(message) {
-  const kits = record.kits();
-  const nameInput = el("input", { id: "kit-name", name: "name", autocomplete: "off", enterkeyhint: "done" });
+/** First open: what shelfit is for. Sets the words it uses and a few starter Fields. */
+function purposeScreen() {
+  const choices = PURPOSES.map(purpose => {
+    const button = el("button", { type: "button", class: "purpose-choice" },
+      el("span", { class: "name" }, purpose.name),
+      el("span", { class: "small" }, purpose.fields.length
+        ? `${purpose.many} · ${purpose.fields.join(", ")}` : `${purpose.many} · no starter Fields`));
+    button.addEventListener("click", async () => {
+      record.setPurpose(purpose.id);
+      if (await save()) render();
+    });
+    return el("li", {}, button);
+  });
+  return [
+    el("h1", {}, "What are you using shelfit for?"),
+    el("p", {}, "This sets the words shelfit uses, such as Box or Shelf, and adds a few starter Fields. "
+      + "You can change it any time in Settings."),
+    el("ul", { class: "purposes" }, ...choices),
+    madeBy(),
+  ];
+}
+
+function collectionListScreen(message) {
+  const { one, many } = record.collectionWord();
+  const collections = record.collections();
+  const nameInput = el("input", { id: "collection-name", name: "name", autocomplete: "off", enterkeyhint: "done" });
   const form = el("form", { class: "add" },
-    el("label", { for: "kit-name" }, "Kit name"),
-    el("div", { class: "row" }, nameInput, el("button", { type: "submit" }, "Create Kit")));
+    el("label", { for: "collection-name" }, `${one} name`),
+    el("div", { class: "row" }, nameInput, el("button", { type: "submit" }, `Create ${one}`)));
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    const result = record.createKit(nameInput.value, new Date().toISOString());
+    const result = record.createCollection(nameInput.value, new Date().toISOString());
     if (result.outcome === REFUSED) return render(result.reason);
     if (!(await save())) return;
     // Now there's data worth keeping, ask the browser to keep it (asked in answer to a tap, as some
-    // browsers want). A refusal is fine: the Export reminder still covers unsent Kits.
+    // browsers want). A refusal is fine: the Export reminder still covers unsent Collections.
     keepStoredData();
-    location.hash = kitLink(result.kit);
+    location.hash = collectionLink(result.collection);
   });
 
-  const list = kits.length
-    ? el("ul", { class: "kits" }, ...kits.map(kit => el("li", {},
-      el("a", { href: kitLink(kit) },
-        el("span", { class: "name" }, kit.name),
-        el("span", { class: "count" }, plural(kit.items.length, "Item")),
-        exportStatusLine(kit)))))
-    : el("p", { class: "empty" }, "No Kits yet. Create one to start recording Items.");
+  const list = collections.length
+    ? el("ul", { class: "kits" }, ...collections.map(collection => el("li", {},
+      el("a", { href: collectionLink(collection) },
+        el("span", { class: "name" }, collection.name),
+        el("span", { class: "count" }, bookCount(collection)),
+        exportStatusLine(collection)))))
+    : el("p", { class: "empty" }, `No ${many} yet. Create one to start counting Books.`);
 
   // The Export is the only copy off the phone (ADR 0001), so say what still needs sending.
-  const needing = record.kitsNeedingExport();
+  const needing = record.collectionsNeedingExport();
   const reminder = needing > 0 && el("p", { class: "note reminder" },
-    `${plural(needing, "Kit")} not exported yet or changed since export. `
+    `${count(needing, one, many)} not exported yet or changed since export. `
     + "The Export is the only copy that leaves this phone.");
 
   const exportButton = el("button", { type: "button", class: "export" }, "Export");
-  exportButton.disabled = kits.length === 0;
+  exportButton.disabled = collections.length === 0;
   exportButton.addEventListener("click", () => { location.hash = "#export"; });
 
   return [
     el("nav", { class: "top" }, el("a", { href: "#help" }, "Help"), el("a", { href: "#settings" }, "Settings")),
-    el("h1", {}, "Kits"), messageLine(message), tourOffer(), homeScreenPrompt({ kitCount: kits.length }),
+    el("h1", {}, many), messageLine(message), tourOffer(), homeScreenPrompt({ count: collections.length, word: record.collectionWord() }),
     reminder || "", form, list, exportButton, madeBy(),
   ];
 }
 
-/** Choose the Kits to include, then hand the workbook off through Share (or download it). */
+/** Choose the Collections to include, then hand the workbook off through Share (or download it). */
 function exportScreen(message) {
-  const kits = record.kits();
-  const boxes = kits.map(kit => {
-    const box = el("input", { type: "checkbox", id: `export-${kit.id}`, value: kit.id });
+  const { one, many } = record.collectionWord();
+  const collections = record.collections();
+  const boxes = collections.map(collection => {
+    const box = el("input", { type: "checkbox", id: `export-${collection.id}`, value: collection.id });
     box.checked = true;
     return box;
   });
   const exportButton = el("button", { type: "submit", class: "export" }, "Export");
-  const count = el("p", { class: "small" });
+  const ticked = el("p", { class: "small" });
   const problemSlot = el("div", { class: "problem-slot" });
   let sharing = false; // while the Share menu is open, another tap would make a second file
   const chosen = () => boxes.filter(b => b.checked).map(b => b.value);
   const showCount = () => {
-    count.textContent = `${chosen().length} of ${plural(kits.length, "Kit")} ticked.`;
+    ticked.textContent = `${chosen().length} of ${count(collections.length, one, many)} ticked.`;
     exportButton.disabled = sharing || chosen().length === 0;
   };
   showCount();
 
   const form = el("form", { class: "stack-form" },
-    el("ul", { class: "export-kits" }, ...kits.map((kit, i) => el("li", {},
+    el("ul", { class: "export-kits" }, ...collections.map((collection, i) => el("li", {},
       boxes[i],
       el("label", { for: boxes[i].id },
-        el("span", { class: "name" }, kit.name), " ",
-        el("span", { class: "count" }, plural(kit.items.length, "Item")),
-        exportStatusLine(kit))))),
-    count, exportButton, problemSlot);
+        el("span", { class: "name" }, collection.name), " ",
+        el("span", { class: "count" }, bookCount(collection)),
+        exportStatusLine(collection))))),
+    ticked, exportButton, problemSlot);
   form.addEventListener("change", showCount);
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (sharing) return;
-    const kitIds = chosen();
+    const collectionIds = chosen();
     const now = new Date();
     const name = exportFileName(now);
-    const bytes = encodeXlsx(buildExport(record, kitIds));
+    const bytes = encodeXlsx(buildExport(record, collectionIds));
     problemSlot.replaceChildren();
     sharing = true;
     showCount();
@@ -169,197 +206,265 @@ function exportScreen(message) {
     const outcome = await shareOrDownload(bytes, name, XLSX_TYPE);
     sharing = false;
     showCount();
-    if (outcome === CANCELLED) return render({ notice: "Share was closed, so nothing was sent. The Kits are not marked exported." });
+    if (outcome === CANCELLED) return render({ notice: `Share was closed, so nothing was sent. The ${many} are not marked exported.` });
     if (outcome === SHARE_FAILED) {
       // Downloading needs a fresh tap: the phone may silently block one that comes later.
       return problemSlot.replaceChildren(question({
         text: "Share couldn't send the file, so nothing was sent. Download it instead? "
           + "You can then send it from your phone's Files app.",
         yes: "Download instead", no: "Cancel",
-        onYes: () => { downloadFile(bytes, name, XLSX_TYPE); recordExport(kitIds, now, name, "Downloaded"); },
+        onYes: () => { downloadFile(bytes, name, XLSX_TYPE); recordExport(collectionIds, now, name, "Downloaded"); },
         onNo: () => problemSlot.replaceChildren(),
       }).element);
     }
-    recordExport(kitIds, now, name, outcome === SHARED ? "Shared" : "Downloaded");
+    recordExport(collectionIds, now, name, outcome === SHARED ? "Shared" : "Downloaded");
   });
 
   return [
-    el("a", { href: "#", class: "back" }, "All Kits"),
+    el("a", { href: "#", class: "back" }, `All ${many}`),
     el("h1", {}, "Export"),
-    el("p", { class: "small" }, "Tick the Kits to include. Export makes one Excel workbook and opens your phone's "
+    el("p", { class: "small" }, `Tick the ${many} to include. Export makes one Excel workbook and opens your phone's `
       + "Share menu, to send it by email, Teams, Drive and so on. Where Share isn't available, it downloads."),
     messageLine(message),
-    kits.length ? form : el("p", { class: "empty" }, "No Kits to export yet."),
+    collections.length ? form : el("p", { class: "empty" }, `No ${many} to export yet.`),
   ];
 }
 
-function kitScreen(kit, message) {
+function collectionScreen(collection, message) {
+  const { one, many } = record.collectionWord();
   const scanButton = el("button", { type: "button", class: "scan" }, "Scan");
   scanButton.addEventListener("click", () => {
-    adding = { kitId: kit.id, by: "scan", pending: null };
+    adding = { collectionId: collection.id, by: "scan", pending: null };
     render();
     scanner.scan();
   });
-  const typeButton = el("button", { type: "button", class: "secondary wide" }, "Type a Serial");
-  typeButton.addEventListener("click", () => startTyping(kit.id));
+  const typeButton = el("button", { type: "button", class: "secondary wide" }, "Type an ISBN or title");
+  typeButton.addEventListener("click", () => startTyping(collection.id));
 
-  const items = kit.items.length
-    ? el("ol", { class: "items" }, ...kit.items.map(item => el("li", {},
-      el("a", { href: itemLink(kit, item), "aria-label": `Edit ${item.serial}` },
-        el("span", { class: "serial" }, item.serial),
-        el("span", { class: "when" }, item.format ? formatName(item.format) : "Typed in", " · ",
-          el("time", { datetime: item.scannedAt }, formatDateTime(item.scannedAt)))))))
-    : el("p", { class: "empty" }, "No Items yet. Scan one, or type a Serial in.");
+  const waiting = collection.books.filter(b => b.lookup === LOOKUP_PENDING).length;
+  const lookUpButton = waiting > 0 && el("button", { type: "button", class: "secondary wide" },
+    `Look up missing titles (${waiting})`);
+  lookUpButton && lookUpButton.addEventListener("click", () => lookUpMissing({ report: true }));
+
+  const books = collection.books.length
+    ? el("ol", { class: "items books" }, ...collection.books.map(book => el("li", {},
+      el("a", { href: bookLink(collection, book), "aria-label": `Edit ${bookName(book)}` },
+        el("span", { class: book.details.title ? "title" : "title missing" }, bookTitle(book)),
+        el("span", { class: "copies" }, `× ${book.copies}`),
+        el("span", { class: "when" }, [book.details.author, book.isbn && `ISBN ${book.isbn}`].filter(Boolean).join(" · "))))))
+    : el("p", { class: "empty" }, "No Books yet. Scan one, or type an ISBN or title.");
 
   return [
     el("nav", { class: "top split" },
-      el("a", { href: "#", class: "back" }, "All Kits"),
-      el("a", { href: `${kitLink(kit)}/details` }, "Edit Kit")),
-    el("h1", {}, kit.name),
-    el("p", { class: "meta" }, `Created ${formatDate(kit.createdAt)} · ${plural(kit.items.length, "Item")}`),
-    kit.notes ? el("p", { class: "kit-notes" }, kit.notes) : "",
+      el("a", { href: "#", class: "back" }, `All ${many}`),
+      el("a", { href: `${collectionLink(collection)}/details` }, `Edit ${one}`)),
+    el("h1", {}, collection.name),
+    el("p", { class: "meta" }, `Created ${formatDate(collection.createdAt)} · ${bookCount(collection)}`),
+    collection.notes ? el("p", { class: "kit-notes" }, collection.notes) : "",
     messageLine(message),
     scanButton,
     typeButton,
-    items,
+    lookUpButton || "",
+    books,
   ];
 }
 
-function scanScreen(kit) {
-  const back = el("button", { type: "button", class: "secondary" }, "Back to Kit");
+function scanScreen(collection) {
+  const { one } = record.collectionWord();
+  const back = el("button", { type: "button", class: "secondary" }, `Back to ${one}`);
   back.addEventListener("click", () => { stopAdding(); render(); });
+  const notice = adding.copyNotice;
+  let noticeLine = "";
+  if (notice) {
+    const undo = el("button", { type: "button", class: "secondary small-button" }, "Undo");
+    undo.addEventListener("click", () => undoCopy(collection));
+    noticeLine = el("div", { role: "status", class: "notice copy-notice" },
+      el("span", {}, notice.text), undo);
+  }
   return [
-    el("p", { class: "meta" }, `Kit: ${kit.name}`),
-    el("h1", {}, "Scan Items"),
+    el("p", { class: "meta" }, `${one}: ${collection.name}`),
+    el("h1", {}, "Scan Books"),
+    noticeLine,
     scanner.element,
     back,
   ];
 }
 
-function itemFormScreen(kit, pending, message) {
+/** A code was read that isn't an ISBN (a price sticker, a library label): say so, and offer a way on. */
+function notIsbnScreen(collection, text) {
+  const { one } = record.collectionWord();
+  const again = el("button", { type: "button" }, "Scan again");
+  again.addEventListener("click", () => resumeScanning());
+  const type = el("button", { type: "button", class: "secondary" }, "Type the title");
+  type.addEventListener("click", () => { scanner.stop(); startTyping(collection.id); });
+  return [
+    el("p", { class: "meta" }, `${one}: ${collection.name}`),
+    el("h1", {}, "That's not an ISBN"),
+    el("p", { role: "alert", class: "error" }, `The code read was ${text}.`),
+    el("p", {}, "A book's ISBN barcode starts with 978 or 979 and is usually on the back cover. "
+      + "Price stickers and library labels aren't ISBNs. A book with no ISBN can be typed in."),
+    el("div", { class: "buttons stack-form" }, again, type),
+  ];
+}
+
+function bookFormScreen(collection, pending, message) {
+  const { one } = record.collectionWord();
   const mode = ADDING_BY[adding.by];
   const saveAndNext = el("button", { type: "submit" }, mode.saveAndNext);
   const saveOnly = el("button", { type: "button", class: "secondary" }, "Save");
   const leave = el("button", { type: "button", class: "secondary" }, mode.leave);
-  const form = itemForm({
-    serial: pending.raw, values: record.startingValues(kit.id), focusSerial: mode.focusSerial,
-    buttons: [saveAndNext, saveOnly, leave],
+  const form = bookForm({
+    isbn: pending.isbn ?? "", details: {}, values: record.startingValues(collection.id),
+    focus: adding.by === "typing" ? "isbn" : null, buttons: [saveAndNext, saveOnly, leave],
   });
+  // A scanned ISBN is looked up straight away; a typed one as soon as it's a whole ISBN.
+  if (pending.isbn) form.lookUp(pending.isbn);
 
-  async function saveItem(thenNext, confirmed = false) {
-    // Keep the code format only if the Serial still comes from what was read (e.g. a trimmed prefix);
-    // a Serial replaced by hand counts as typed in.
-    const serial = form.serial();
-    const format = serial && pending.format && pending.raw.includes(serial) ? pending.format : undefined;
-    const result = record.addItem(kit.id, serial, pending.at ?? new Date().toISOString(),
-      { format, values: form.values(), confirmed });
-    if (form.stopFor(result, () => saveItem(thenNext, true))) return;
+  async function saveBook(thenNext) {
+    const isbn = form.isbn();
+    const at = pending.at ?? new Date().toISOString();
+    // A typed ISBN already in this Collection adds a Copy, just as scanning it would.
+    if (isbn && adding.by === "typing" && toIsbn13(isbn)) {
+      const scan = record.scanIsbn(collection.id, isbn, at);
+      if (scan.outcome === COPY_ADDED) {
+        if (!(await save())) return;
+        return finishAdding(collection, thenNext, { notice: copyText(scan.book) });
+      }
+    }
+    const result = record.addBook(collection.id, { isbn, details: form.details(), values: form.values(), lookup: form.lookupState() }, at);
+    if (form.stopFor(result)) return;
     if (!(await save())) return;
-    if (!thenNext) { stopAdding(); return render(); }
-    mode.next(kit.id);
+    finishAdding(collection, thenNext);
   }
-  form.element.addEventListener("submit", event => { event.preventDefault(); saveItem(true); });
-  saveOnly.addEventListener("click", () => saveItem(false));
+  form.element.addEventListener("submit", event => { event.preventDefault(); saveBook(true); });
+  saveOnly.addEventListener("click", () => saveBook(false));
   leave.addEventListener("click", () => mode.onLeave());
 
-  const product = isProductCode(pending.format) && el("p", { class: "note" },
-    `This ${formatName(pending.format)} is probably a product code, not a serial number: every unit of a product `
-    + "has the same one. If the label also has a serial number, scan or type that instead.");
-
   return [
-    el("p", { class: "meta" }, `Kit: ${kit.name}`),
-    el("h1", {}, "New Item"),
-    pending.format ? el("p", { class: "meta" }, readFrom(pending.format)) : "",
+    el("p", { class: "meta" }, `${one}: ${collection.name}`),
+    el("h1", {}, "New Book"),
+    pending.alsoIn?.length ? el("p", { class: "note" }, `Also in ${listOf(pending.alsoIn)}.`) : "",
     messageLine(message),
-    product || "",
     form.element,
   ];
 }
 
-/** Change or delete a saved Item. There's no moving: delete it here and scan it into the other Kit. */
-function itemEditScreen(kit, item, message) {
-  const saveButton = el("button", { type: "submit" }, "Save changes");
-  const cancel = el("a", { href: kitLink(kit), class: "button secondary" }, "Cancel");
-  const form = itemForm({ serial: item.serial, values: item.values ?? {}, buttons: [saveButton, cancel] });
+/** After a Book is saved: go on to the next one, or back to the Collection. */
+function finishAdding(collection, thenNext, message) {
+  if (!thenNext) { stopAdding(); return render(message); }
+  if (adding.by === "scan") return resumeScanning();
+  startTyping(collection.id, message);
+}
 
-  async function saveChanges(confirmed = false) {
-    const result = record.editItem(kit.id, item.id, form.serial(), { values: form.values(), confirmed });
-    if (form.stopFor(result, () => saveChanges(true))) return;
-    if (await save()) location.hash = kitLink(kit);
-  }
-  form.element.addEventListener("submit", event => { event.preventDefault(); saveChanges(); });
-
-  const deleteItem = askBeforeDeleting({
-    button: "Delete Item",
-    text: `This deletes ${item.serial} from ${kit.name}.`,
-    yes: "Yes, delete it",
-    async onYes() {
-      record.deleteItem(kit.id, item.id);
-      if (!(await save())) return;
-      nextNotice = `Deleted ${item.serial} from ${kit.name}.`;
-      location.hash = kitLink(kit);
-    },
+/** Change a Book's details, Fields or Copies, or delete it. */
+function bookEditScreen(collection, book, message) {
+  const { one } = record.collectionWord();
+  let copies = book.copies;
+  const copiesShown = el("output", { id: "book-copies", "aria-live": "polite" }, String(copies));
+  const fewer = el("button", { type: "button", class: "secondary stepper", "aria-label": "One fewer copy" }, "−");
+  const more = el("button", { type: "button", class: "secondary stepper", "aria-label": "One more copy" }, "+");
+  const deleteSlot = el("div", {});
+  more.addEventListener("click", () => { copies++; copiesShown.textContent = String(copies); });
+  fewer.addEventListener("click", () => {
+    if (copies > 1) { copies--; copiesShown.textContent = String(copies); return; }
+    // Down to none: that's deleting the Book, so ask.
+    deleteSlot.replaceChildren(deleteQuestion());
   });
 
+  const saveButton = el("button", { type: "submit" }, "Save changes");
+  const cancel = el("a", { href: collectionLink(collection), class: "button secondary" }, "Cancel");
+  const form = bookForm({
+    isbn: book.isbn ?? "", details: book.details, values: book.values ?? {}, lookupState: book.lookup,
+    buttons: [saveButton, cancel],
+    copies: el("div", { class: "copies-row" }, el("label", { for: "book-copies" }, "Copies"), fewer, copiesShown, more),
+  });
+  form.element.addEventListener("submit", async event => {
+    event.preventDefault();
+    const result = record.editBook(collection.id, book.id, { isbn: form.isbn(), details: form.details(), values: form.values() });
+    if (form.stopFor(result)) return;
+    record.setCopies(collection.id, book.id, copies);
+    // What Lookup found while the form was open is kept too (it only fills blank details).
+    if (form.lookupState() !== LOOKUP_PENDING && record.book(collection.id, book.id).isbn) {
+      record.applyLookup(collection.id, book.id, record.book(collection.id, book.id).isbn,
+        { outcome: form.lookupState(), details: form.details() });
+    }
+    if (await save()) location.hash = collectionLink(collection);
+  });
+
+  const deleteQuestion = () => question({
+    label: "Are you sure?", text: [el("strong", {}, "Are you sure? "), `This deletes ${bookName(book)} from ${collection.name}.`],
+    yes: "Yes, delete it", no: "Keep it",
+    async onYes() {
+      record.deleteBook(collection.id, book.id);
+      if (!(await save())) return;
+      nextNotice = `Deleted ${bookName(book)} from ${collection.name}.`;
+      location.hash = collectionLink(collection);
+    },
+    onNo: () => deleteSlot.replaceChildren(),
+  }).element;
+  const deleteButton = el("button", { type: "button", class: "danger" }, "Delete Book");
+  deleteButton.addEventListener("click", () => deleteSlot.replaceChildren(deleteQuestion()));
+
   return [
-    el("p", { class: "meta" }, `Kit: ${kit.name}`),
-    el("h1", {}, "Edit Item"),
-    el("p", { class: "meta" }, item.format ? readFrom(item.format) : "Typed in", " · ",
-      el("time", { datetime: item.scannedAt }, formatDateTime(item.scannedAt))),
+    el("p", { class: "meta" }, `${one}: ${collection.name}`),
+    el("h1", {}, "Edit Book"),
+    el("p", { class: "meta" }, "First scanned ", el("time", { datetime: book.firstScannedAt }, formatDateTime(book.firstScannedAt))),
     messageLine(message),
     form.element,
     el("h2", {}, "Delete"),
-    el("p", { class: "small" }, "To move this Item to another Kit, delete it here, then scan it into that Kit."),
-    ...deleteItem,
+    el("p", { class: "small" }, `To move this Book to another ${one}, delete it here, then scan it into that ${one}.`),
+    deleteButton,
+    deleteSlot,
   ];
 }
 
-/** Rename a Kit, edit its Notes, or delete it (after an "Are you sure?" on the page). */
-function kitDetailsScreen(kit, message) {
-  const nameInput = el("input", { id: "kit-name", autocomplete: "off", enterkeyhint: "done" });
-  nameInput.value = kit.name;
-  const notesBox = el("textarea", { id: "kit-notes", rows: "4" });
-  notesBox.value = kit.notes ?? "";
+/** Rename a Collection, edit its Notes, or delete it (after an "Are you sure?" on the page). */
+function collectionDetailsScreen(collection, message) {
+  const { one } = record.collectionWord();
+  const nameInput = el("input", { id: "collection-name", autocomplete: "off", enterkeyhint: "done" });
+  nameInput.value = collection.name;
+  const notesBox = el("textarea", { id: "collection-notes", rows: "4" });
+  notesBox.value = collection.notes ?? "";
   const problemSlot = el("div", { class: "problem-slot" });
   const form = el("form", { class: "stack-form" },
-    el("label", { for: "kit-name" }, "Kit name"), nameInput,
-    el("label", { for: "kit-notes" }, "Notes"),
-    el("p", { class: "small" }, "Optional. Notes go at the top of this Kit's sheet in the Export, and in the Summary."),
+    el("label", { for: "collection-name" }, `${one} name`), nameInput,
+    el("label", { for: "collection-notes" }, "Notes"),
+    el("p", { class: "small" }, `Optional. Notes go at the top of this ${one}'s sheet in the Export, and in the Summary.`),
     notesBox,
     problemSlot,
     el("div", { class: "buttons" },
       el("button", { type: "submit" }, "Save changes"),
-      el("a", { href: kitLink(kit), class: "button secondary" }, "Cancel")));
+      el("a", { href: collectionLink(collection), class: "button secondary" }, "Cancel")));
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    const result = record.renameKit(kit.id, nameInput.value);
+    const result = record.renameCollection(collection.id, nameInput.value);
     // Show the refusal in place, so the Notes typed so far stay on the form.
     if (result.outcome === REFUSED) return problemSlot.replaceChildren(el("p", { role: "alert", class: "error" }, result.reason));
-    record.setKitNotes(kit.id, notesBox.value);
-    if (await save()) location.hash = kitLink(kit);
+    record.setCollectionNotes(collection.id, notesBox.value);
+    if (await save()) location.hash = collectionLink(collection);
   });
   nameInput.addEventListener("input", () => problemSlot.replaceChildren());
 
-  const deleteKit = askBeforeDeleting({
-    button: "Delete Kit",
-    text: [`This deletes ${kit.name} and its ${plural(kit.items.length, "Item")} from this phone. `
-      + "It can't be undone; Export first if you need a copy.", unsentWarning(kit)],
-    yes: `Yes, delete ${kit.name}`,
+  const deleteCollection = askBeforeDeleting({
+    button: `Delete ${one}`,
+    text: [`This deletes ${collection.name} and its ${bookCount(collection)} from this phone. `
+      + "It can't be undone; Export first if you need a copy.", unsentWarning(collection)],
+    yes: `Yes, delete ${collection.name}`,
     async onYes() {
-      record.deleteKit(kit.id);
+      record.deleteCollection(collection.id);
       if (!(await save())) return;
-      nextNotice = `Deleted the Kit ${kit.name}.`;
+      nextNotice = `Deleted the ${one} ${collection.name}.`;
       location.hash = "#";
     },
   });
 
   return [
-    el("a", { href: kitLink(kit), class: "back" }, kit.name),
-    el("h1", {}, "Edit Kit"),
+    el("a", { href: collectionLink(collection), class: "back" }, collection.name),
+    el("h1", {}, `Edit ${one}`),
     messageLine(message),
     form,
     el("h2", {}, "Delete"),
-    ...deleteKit,
+    ...deleteCollection,
   ];
 }
 
@@ -384,57 +489,87 @@ function askBeforeDeleting({ button, text, yes, onYes }) {
 }
 
 /**
- * The Item form shared by new and saved Items: the Serial, then each Field, then the buttons,
- * with room above the buttons for a refusal or a "Save anyway?" question.
+ * The Book form shared by new and saved Books: the ISBN, the Book details, any Copies control,
+ * then each Field, then the buttons, with room above the buttons for a refusal. lookUp(isbn) asks
+ * the book databases and fills in only the details still blank.
  */
-function itemForm({ serial, values, buttons, focusSerial = false }) {
-  const serialBox = el("textarea", {
-    id: "item-serial", rows: String(Math.min(8, serial.split("\n").length + 1)),
-    autocomplete: "off", autocapitalize: "characters", spellcheck: "false", ...(focusSerial && { autofocus: "" }),
-  });
-  serialBox.value = serial;
+function bookForm({ isbn, details, values, buttons, focus = null, copies = "", lookupState }) {
+  const text = (id, label, value, attrs = {}) => {
+    const input = el("input", { id, autocomplete: "off", ...attrs, ...(focus === id.replace("book-", "") && { autofocus: "" }) });
+    input.value = value ?? "";
+    return { input, element: el("div", { class: "field-input" }, el("label", { for: id }, label), input) };
+  };
+  const isbnInput = text("book-isbn", "ISBN", isbn, { inputmode: "numeric", enterkeyhint: "next", spellcheck: "false" });
+  const inputs = {
+    title: text("book-title", "Title", details.title, { enterkeyhint: "next" }),
+    author: text("book-author", "Author", details.author, { enterkeyhint: "next" }),
+    publisher: text("book-publisher", "Publisher", details.publisher, { enterkeyhint: "next" }),
+    year: text("book-year", "Year", details.year, { inputmode: "numeric", enterkeyhint: "next" }),
+  };
+  const lookupLine = el("p", { class: "small lookup-line", role: "status" });
+  let state = lookupState ?? (isbn ? LOOKUP_PENDING : undefined);
+  let asked = null; // the ISBN last sent to Lookup, so an answer for an older one is ignored
   const fieldInputs = record.fields().map(field => fieldInput(field, values[field.id] ?? ""));
   const problemSlot = el("div", { class: "problem-slot" });
   const element = el("form", { class: "stack-form" },
-    el("label", { for: "item-serial" }, "Serial"), serialBox,
+    isbnInput.element, lookupLine,
+    ...Object.values(inputs).map(i => i.element),
+    copies,
     ...fieldInputs.map(f => f.element),
     problemSlot,
     el("div", { class: "buttons" }, ...buttons));
-  // Changing the Serial answers the question, so it goes away.
-  serialBox.addEventListener("input", () => problemSlot.replaceChildren());
 
-  function show(...content) {
-    problemSlot.replaceChildren(...content);
-    problemSlot.scrollIntoView?.({ block: "center" });
+  async function lookUp(isbn13) {
+    asked = isbn13;
+    if (!navigator.onLine) {
+      state = LOOKUP_PENDING;
+      lookupLine.textContent = "No signal: it will be saved with its ISBN and looked up later.";
+      return;
+    }
+    lookupLine.textContent = "Looking up this ISBN…";
+    const result = await lookUpIsbn(isbn13);
+    if (asked !== isbn13 || !element.isConnected) return;
+    if (result.outcome === FOUND) {
+      for (const [key, { input }] of Object.entries(inputs)) if (!input.value.trim()) input.value = result.details[key];
+      state = LOOKUP_FOUND;
+      lookupLine.textContent = "Details found. Check them, then save.";
+    } else if (result.outcome === NOT_FOUND) {
+      state = LOOKUP_NOT_FOUND;
+      lookupLine.textContent = "Not found: type the Title.";
+    } else {
+      state = LOOKUP_PENDING;
+      lookupLine.textContent = "Couldn't reach the book databases: it will be looked up later.";
+    }
   }
+  // A typed ISBN is looked up as soon as it's a whole, valid one.
+  isbnInput.input.addEventListener("input", () => {
+    problemSlot.replaceChildren();
+    const isbn13 = toIsbn13(isbnInput.input.value);
+    if (isbn13 && isbn13 !== asked) lookUp(isbn13);
+    if (!isbn13) { asked = null; lookupLine.textContent = ""; state = undefined; }
+  });
+  if (state === LOOKUP_NOT_FOUND) lookupLine.textContent = "Not found in the book databases: type the details.";
+  if (state === LOOKUP_PENDING && lookupState) lookupLine.textContent = "Not looked up yet: it will be when there's signal.";
 
   return {
     element,
-    serial: () => serialBox.value.trim(),
+    lookUp,
+    isbn: () => isbnInput.input.value.trim(),
+    details: () => Object.fromEntries(Object.entries(inputs).map(([key, { input }]) => [key, input.value])),
     values: () => Object.fromEntries(fieldInputs.map(f => [f.fieldId, f.input.value])),
-    /**
-     * If the Kit record didn't save, show why (or ask to save anyway, calling saveAnyway on yes)
-     * and return true. Everything typed stays on the form.
-     */
-    stopFor(result, saveAnyway) {
-      if (result.outcome === REFUSED) {
-        show(el("p", { role: "alert", class: "error" }, result.reason));
-        return true;
-      }
-      if (result.outcome === NEEDS_CONFIRMING) {
-        show(question({
-          text: result.reason, yes: "Save anyway", no: "Change the Serial", onYes: saveAnyway,
-          onNo: () => { problemSlot.replaceChildren(); serialBox.focus(); },
-        }).element);
-        return true;
-      }
-      return false;
+    lookupState: () => state,
+    /** If the Inventory record didn't save, show why and return true. Everything typed stays on the form. */
+    stopFor(result) {
+      if (result.outcome !== REFUSED) return false;
+      problemSlot.replaceChildren(el("p", { role: "alert", class: "error" }, result.reason));
+      problemSlot.scrollIntoView?.({ block: "center" });
+      return true;
     },
   };
 }
 
 /**
- * One Field on the Item form: a text box with its Pick list below as choices to tap,
+ * One Field on the Book form: a text box with its Pick list below as choices to tap,
  * in alphabetical order, narrowed to those matching what's typed.
  */
 function fieldInput(field, value) {
@@ -454,30 +589,101 @@ function fieldInput(field, value) {
   return { fieldId: field.id, input, element: el("div", { class: "field-input" }, el("label", { for: id }, field.name), input, choices) };
 }
 
-// ---- Actions ---------------------------------------------------------------
+// ---- Actions -------------------------------------------------------------------
+
+/** A code read by the camera: one more Copy, a new Book to fill in, or not an ISBN at all. */
+async function onRead(read) {
+  if (!adding) return; // scanning was stopped while this code was being read
+  const collectionId = adding.collectionId;
+  const scan = record.scanIsbn(collectionId, read.raw, read.at);
+  if (scan.outcome === REFUSED) {
+    adding.pending = { notIsbn: read.raw };
+    return render();
+  }
+  if (scan.outcome === NEW_BOOK) {
+    adding.pending = { isbn: scan.isbn, at: read.at, alsoIn: scan.alsoIn };
+    adding.copyNotice = null;
+    return render();
+  }
+  if (!(await save())) return;
+  const alsoIn = scan.alsoIn.length ? ` Also in ${listOf(scan.alsoIn)}.` : "";
+  adding.copyNotice = { bookId: scan.book.id, text: copyText(scan.book) + alsoIn };
+  resumeScanning();
+}
+
+/** Undo the last "one more Copy" from scanning. */
+async function undoCopy(collection) {
+  const { bookId } = adding.copyNotice;
+  const book = record.book(collection.id, bookId);
+  adding.copyNotice = null;
+  if (book && book.copies > 1) {
+    record.setCopies(collection.id, bookId, book.copies - 1);
+    if (!(await save())) return;
+    adding.copyNotice = { bookId: null, text: `Undone: ${bookName(book)} is back to ${plural(book.copies - 1, "copy")}.` };
+  }
+  render();
+}
 
 /**
- * Mark the Kits in an Export as exported. The marks are made on a copy and kept only once stored,
- * so a Kit never looks sent unless the phone has recorded it. how: "Shared" or "Downloaded".
+ * Look up the Books saved without signal, one at a time, quietly. report: say how it went (when
+ * asked for with the button). Redraws only screens where nothing is being typed.
  */
-async function recordExport(kitIds, now, name, how) {
-  const next = KitRecord.fromJSON(record.toJSON());
-  next.markExported(kitIds, now.toISOString());
+async function lookUpMissing({ report = false } = {}) {
+  if (lookingUp || !record) return;
+  const waiting = record.booksAwaitingLookup();
+  if (!waiting.length) return;
+  if (!navigator.onLine) {
+    if (report) render({ notice: "No signal right now. They'll be looked up when there is." });
+    return;
+  }
+  lookingUp = true;
+  const tally = { found: 0, notFound: 0, unreachable: 0 };
+  try {
+    for (const { collectionId, bookId, isbn } of waiting) {
+      const result = await lookUpIsbn(isbn);
+      tally[{ [FOUND]: "found", [NOT_FOUND]: "notFound" }[result.outcome] ?? "unreachable"]++;
+      record.applyLookup(collectionId, bookId, isbn, result);
+    }
+    await store.save(record.toJSON());
+  } catch (error) {
+    console.error(error);
+  } finally {
+    lookingUp = false;
+  }
+  const quietScreen = !adding && !/\/(details|book)\//.test(location.hash + "/") && !/^#(settings|export|help)/.test(location.hash);
+  if (report) {
+    const parts = [`Found ${plural(tally.found, "title")}`];
+    if (tally.notFound) parts.push(`${tally.notFound} not found: type their titles`);
+    if (tally.unreachable) parts.push(`${tally.unreachable} couldn't be reached: try again later`);
+    render({ notice: parts.join("; ") + "." });
+  } else if (quietScreen) {
+    render();
+  }
+}
+
+/**
+ * Mark the Collections in an Export as exported. The marks are made on a copy and kept only once
+ * stored, so a Collection never looks sent unless the phone has recorded it. how: "Shared" or "Downloaded".
+ */
+async function recordExport(collectionIds, now, name, how) {
+  const { one, many } = record.collectionWord();
+  const next = InventoryRecord.fromJSON(record.toJSON());
+  next.markExported(collectionIds, now.toISOString());
   try {
     await store.save(next.toJSON());
   } catch (error) {
     console.error(error);
-    return render(`${how} ${name}, but this phone couldn't record that, so these Kits still show as `
+    return render(`${how} ${name}, but this phone couldn't record that, so these ${many} still show as `
       + "not sent. If you're not sure the file arrived, Export them again.");
   }
   record = next;
-  nextNotice = `${how} ${name} with ${plural(kitIds.length, "Kit")}.`;
+  nextNotice = `${how} ${name} with ${count(collectionIds.length, one, many)}.`;
   location.hash = "#";
 }
 
-function startTyping(kitId) {
-  adding = { kitId, by: "typing", pending: { raw: "" } };
-  render();
+function startTyping(collectionId, message) {
+  adding = { collectionId, by: "typing", pending: { typed: true } };
+  render(message);
 }
 
 function resumeScanning() {
@@ -486,10 +692,10 @@ function resumeScanning() {
   scanner.scan();
 }
 
-/** Whether reloading into a new version now would lose nothing: on the Kit list, nothing typed, no camera. */
+/** Whether reloading into a new version now would lose nothing: on the list, nothing typed, no camera. */
 function isSafeToSwitch() {
-  const onKitList = location.hash === "" || location.hash === "#";
-  return onKitList && !adding && !document.querySelector("#kit-name")?.value;
+  const onList = location.hash === "" || location.hash === "#";
+  return onList && !adding && !document.querySelector("#collection-name")?.value;
 }
 
 function stopAdding() {
@@ -504,19 +710,19 @@ async function save() {
   } catch (error) {
     console.error(error);
     // Go back to what's stored, so the screen never shows a change the phone doesn't have.
-    try { record = KitRecord.fromJSON(await store.load()); } catch (loadError) { console.error(loadError); }
+    try { record = InventoryRecord.fromJSON(await store.load()); } catch (loadError) { console.error(loadError); }
     render("That change could not be saved on this phone. Try again; if it keeps failing, Export now.");
     return false;
   }
 }
 
-// ---- Helpers ---------------------------------------------------------------
+// ---- Helpers -------------------------------------------------------------------
 
-// How each Export status reads: on a Kit row, and as a warning when deleting the Kit (none if sent).
+// How each Export status reads: on a Collection row, and as a warning when deleting it (none if sent).
 const EXPORT_STATUS_TEXT = {
   [NOT_EXPORTED]: {
     line: () => "Not exported yet",
-    deleteWarning: () => "This Kit has never been exported, so no copy of it exists anywhere else.",
+    deleteWarning: one => `This ${one} has never been exported, so no copy of it exists anywhere else.`,
   },
   [EXPORTED]: {
     line: at => `Exported ${formatDateTime(at)}`,
@@ -524,29 +730,39 @@ const EXPORT_STATUS_TEXT = {
   },
   [CHANGED_SINCE_EXPORT]: {
     line: () => "Changed since export",
-    deleteWarning: at => `This Kit has changed since its last Export (${formatDateTime(at)}), `
+    deleteWarning: (one, at) => `This ${one} has changed since its last Export (${formatDateTime(at)}), `
       + "so those changes exist only on this phone.",
   },
 };
 
-/** "Not exported yet", "Exported (date)" or "Changed since export", for a Kit row. */
-function exportStatusLine(kit) {
-  const { status, exportedAt } = record.exportStatus(kit.id);
+/** "Not exported yet", "Exported (date)" or "Changed since export", for a Collection row. */
+function exportStatusLine(collection) {
+  const { status, exportedAt } = record.exportStatus(collection.id);
   return el("span", { class: status === EXPORTED ? "status" : "status unsent" }, EXPORT_STATUS_TEXT[status].line(exportedAt));
 }
 
-/** The warning for deleting a Kit whose latest contents have never left the phone, or "". */
-function unsentWarning(kit) {
-  const { status, exportedAt } = record.exportStatus(kit.id);
+/** The warning for deleting a Collection whose latest contents have never left the phone, or "". */
+function unsentWarning(collection) {
+  const { status, exportedAt } = record.exportStatus(collection.id);
   const warning = EXPORT_STATUS_TEXT[status].deleteWarning;
-  return warning ? el("strong", { class: "unsent-warning" }, " ", warning(exportedAt)) : "";
+  return warning ? el("strong", { class: "unsent-warning" }, " ", warning(record.collectionWord().one, exportedAt)) : "";
 }
 
-// "a Code 128", "an EAN-13" (UPC is said "you-pee-see", so it takes "a").
-const withArticle = name => `${/^[AEIO]/i.test(name) ? "an" : "a"} ${name}`;
-const readFrom = format => `Read from ${withArticle(formatName(format))}`;
-const kitLink = kit => `#kit/${encodeURIComponent(kit.id)}`;
-const itemLink = (kit, item) => `${kitLink(kit)}/item/${encodeURIComponent(item.id)}`;
+/** A Book's title for the list, or what's known while it has none. */
+function bookTitle(book) {
+  if (book.details.title) return book.details.title;
+  if (book.lookup === LOOKUP_PENDING) return "Not looked up yet";
+  return "Title not found: tap to type it";
+}
+const bookName = book => book.details.title || `ISBN ${book.isbn}`;
+const copyText = book => `${bookName(book)}: now ${plural(book.copies, "copy")}.`;
+const copiesIn = collection => collection.books.reduce((total, b) => total + b.copies, 0);
+const bookCount = collection => `${plural(collection.books.length, "Book")} · ${plural(copiesIn(collection), "copy")}`;
+/** "1 Box", "3 Boxes": a count with the Purpose's word. */
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const listOf = names => new Intl.ListFormat("en", { type: "conjunction" }).format(names);
+const collectionLink = collection => `#c/${encodeURIComponent(collection.id)}`;
+const bookLink = (collection, book) => `${collectionLink(collection)}/book/${encodeURIComponent(book.id)}`;
 const DATE = { year: "numeric", month: "short", day: "numeric" };
 const formatDate = iso => new Date(iso).toLocaleDateString(undefined, DATE);
 const formatDateTime = iso => new Date(iso).toLocaleString(undefined, { ...DATE, hour: "numeric", minute: "2-digit" });
