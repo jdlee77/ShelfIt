@@ -4,7 +4,7 @@
 // Written by `npm run stamp`: don't edit by hand. Run it after changing, adding or removing any
 // app file. APP_VERSION is a fingerprint of all of them; a new one is how phones learn there's a
 // new version. A test fails if this file is out of date.
-self.APP_VERSION = "00e810c0649e";
+self.APP_VERSION = "a0111735ae49";
 self.APP_FILES = [
   "index.html",
   "manifest.webmanifest",
@@ -23,6 +23,8 @@ self.APP_FILES = [
   "src/loans-screens.js",
   "src/lookup.js",
   "src/offline.js",
+  "src/phone-link.js",
+  "src/phone-scanner.js",
   "src/purposes.js",
   "src/scan-reading.js",
   "src/scanner.js",
@@ -31,6 +33,8 @@ self.APP_FILES = [
   "src/store.js",
   "src/tour.js",
   "vendor/fflate-0.8.3.js",
+  "vendor/peerjs-1.5.5.min.js",
+  "vendor/qrcode-generator-2.0.4.js",
   "vendor/zxing-wasm-reader-3.1.6.js",
   "vendor/zxing_reader-3.1.6.wasm",
 ];

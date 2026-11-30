@@ -7,7 +7,7 @@ import { el, messageLine, plural } from "./dom.js";
 /**
  * ctx: { record() (the current Inventory record), save(), render(message), scanner, lookUpMissing(),
  * leaveWith(notice, hash), askBeforeDeleting(options), formatDate(iso) }.
- * Returns { screenFor(hash, message), onRead(read), stop(), bookPanel(collection, book), mainScreenLine() }.
+ * Returns { screenFor(hash, message), onRead(read), stop(), bookPanel(collection, book), mainScreenLine(), deskTarget() }.
  */
 export function loanScreens(ctx) {
   // The lending or returning desk while it's open: { mode: "lend" | "return", borrowerId, pending, notice }.
@@ -173,6 +173,7 @@ export function loanScreens(ctx) {
       deskNotice(),
       desk.pending ? choicePanel() : "",
       desk.pending ? "" : ctx.scanner.element,
+      desk.pending ? "" : ctx.useMyPhoneButton(),
       desk.pending ? "" : typedForm,
       el("a", { href: "#loans", class: "button wide" }, "Done"),
     ];
@@ -400,7 +401,14 @@ export function loanScreens(ctx) {
     desk = null;
   }
 
-  return { screenFor, onRead, stop, bookPanel, mainScreenLine };
+  /** What the desk is doing, for a linked Phone scanner ("lending to Sam"), or null if it isn't ready for a scan. */
+  function deskTarget() {
+    if (!desk || desk.pending) return null;
+    if (desk.mode === "return") return "returning books";
+    return `lending to ${ctx.record().borrower(desk.borrowerId)?.name ?? "someone"}`;
+  }
+
+  return { screenFor, onRead, stop, bookPanel, mainScreenLine, deskTarget };
 }
 
 const title = loan => loan.title || `ISBN ${loan.isbn}`;
