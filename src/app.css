@@ -188,6 +188,7 @@ a.small-button { min-height: 2.4rem; padding: 0.35rem 0.8rem; font-size: 0.9rem;
 .tour-nav { display: flex; justify-content: space-between; gap: 0.75rem; margin-top: 0.5rem; }
 .tour-nav .button { min-width: 7rem; }
 .made-by { text-align: center; color: var(--muted); font-size: 0.9rem; margin: 2rem 0 0.5rem; }
+.version { text-align: center; color: var(--muted); font-size: 0.8rem; margin: 0 0 1rem; }
 
 /* shelfit: Purpose choice, Books, copies */
 .purposes { display: grid; gap: 0.5rem; margin: 1rem 0; }

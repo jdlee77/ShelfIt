@@ -66,3 +66,19 @@ test("Lookup never overwrites what was typed", async ({ page, context }) => {
   await expect(page.getByRole("textbox", { name: "Author" })).toHaveValue("Gary Paulsen");
   await expect(titleBox(page)).toHaveValue("Hatchet (signed copy)");
 });
+
+test("a Book saved before its Lookup answers is looked up straight after", async ({ page, context }) => {
+  // Slow book databases: the Book is saved before the answer arrives.
+  const cors = { "Access-Control-Allow-Origin": "*" };
+  await context.route("https://openlibrary.org/**", async route => {
+    await new Promise(r => setTimeout(r, 1500));
+    await route.fulfill({ json: { [`ISBN:${hatchet.isbn}`]: { title: "Hatchet", authors: [{ name: hatchet.author }] } }, headers: cors }).catch(() => {});
+  });
+  await context.route("https://www.googleapis.com/**", route => route.fulfill({ json: { totalItems: 0 }, headers: cors }));
+  await start(page);
+  await createCollection(page, "Box 1");
+  await page.getByRole("button", { name: "Type an ISBN or title" }).click();
+  await isbnBox(page).fill(hatchet.isbn);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Edit Hatchet" })).toBeVisible({ timeout: 10000 });
+});

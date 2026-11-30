@@ -384,6 +384,8 @@ function bookFormScreen(collection, pending, message) {
 
 /** After a Book is saved: go on to the next one, or back to the Collection. */
 function finishAdding(collection, thenNext, message) {
+  // A Book saved before its Lookup answered is looked up now, not only the next time shelfit opens.
+  lookUpMissing();
   if (!thenNext) { stopAdding(); return render(message); }
   if (adding.by === "scan") return resumeScanning();
   startTyping(collection.id, message);
