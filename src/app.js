@@ -18,6 +18,7 @@ import { homeScreenPrompt } from "./install-prompt.js";
 import { tourScreen, tourOffer, madeBy } from "./tour.js";
 import { loanScreens } from "./loans-screens.js";
 import { phoneScanner } from "./phone-scanner.js";
+import { createFrame } from "./layout.js";
 
 const main = document.querySelector("main");
 
@@ -26,6 +27,7 @@ let record;
 let scanner;
 let loans; // the Loans screens (see loans-screens.js)
 let phones; // the Phone scanner (see phone-scanner.js)
+let frame; // the band (phone) or sidebar (computer) around every screen (see layout.js)
 // While adding Books to a Collection: { collectionId, by: "scan" | "typing", pending, copyNotice, lastBookId }.
 // pending: what the Book form or the "not an ISBN" screen shows: { isbn, at, alsoIn } for a new
 // ISBN read, { notIsbn: text } for a code that isn't an ISBN, { typed: true } when typing; null
@@ -68,6 +70,7 @@ async function start() {
     backLink: () => el("a", { href: "#", class: "back" }, `All ${record.collectionWord().many}`),
   });
   scanner = phones.scanner; // the camera, or a linked phone standing in for it
+  frame = createFrame();
   loans = loanScreens({
     record: () => record, save, render, scanner, lookUpMissing, askBeforeDeleting, formatDate,
     useMyPhoneButton: () => phones.useMyPhoneButton(),
@@ -124,6 +127,19 @@ function render(message) {
   main.replaceChildren(...screen);
   main.querySelector("[autofocus]")?.focus();
   phones.afterRender();
+  const purposeChosen = Boolean(record.purpose());
+  frame.update(main, {
+    appName: "shelfit",
+    groupsHeading: purposeChosen ? record.collectionWord().many : "Collections",
+    groups: record.collections().map(c => ({ href: collectionLink(c), name: c.name, count: c.books.length })),
+    places: [
+      ...(purposeChosen && record.loansOn() ? [{ href: "#loans", label: "Loans" }] : []),
+      { href: "#phone", label: phones.isLinked() ? "Phone scanner · linked" : "Phone scanner" },
+      { href: "#export", label: "Export" },
+      { href: "#help", label: "Help" },
+      { href: "#settings", label: "Settings" },
+    ],
+  });
 }
 
 /** First open: what shelfit is for. Sets the words it uses and a few starter Fields. */
