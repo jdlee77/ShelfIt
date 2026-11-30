@@ -100,3 +100,21 @@ test("rename a Box, add Notes, and delete it after an on-page question naming it
   await expect(page.getByRole("status")).toContainText("Deleted the Box Box 1 (fiction).");
   await expect(page.getByText("No Boxes yet")).toBeVisible();
 });
+
+test("two quick taps on the Book form's save buttons save both, without breaking", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.getByRole("button", { name: "Type an ISBN or title" }).click();
+  await titleBox(page).fill("Quick One");
+  // Save, then (before the screen changes) a new Title and Save & type next, as a fast double tap might.
+  await page.evaluate(() => {
+    const [next, save] = [...document.querySelectorAll(".stack-form .buttons button")];
+    save.click();
+    document.querySelector("#book-title").value = "Quick Two";
+    next.click();
+  });
+  await page.goto("/#");
+  await page.locator(".kits a").filter({ hasText: "Box 1" }).click();
+  await expect(listedTitles(page)).toHaveText(["Quick One", "Quick Two"]);
+  expect(errors).toEqual([]);
+});

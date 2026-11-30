@@ -26,14 +26,16 @@ let record;
 let scanner;
 let loans; // the Loans screens (see loans-screens.js)
 let phones; // the Phone scanner (see phone-scanner.js)
-// While adding Books to a Collection: { collectionId, by: "scan" | "typing", pending, copyNotice }.
+// While adding Books to a Collection: { collectionId, by: "scan" | "typing", pending, copyNotice, lastBookId }.
 // pending: what the Book form or the "not an ISBN" screen shows: { isbn, at, alsoIn } for a new
 // ISBN read, { notIsbn: text } for a code that isn't an ISBN, { typed: true } when typing; null
 // while the camera is looking. copyNotice: the last "now 3 copies" note, with what Undo needs.
+// lastBookId: the Book saved or counted last, marked in the scan list.
 let adding = null;
 // A notice to show on the next screen drawn after leaving this one (e.g. "Deleted the Box ...").
 let nextNotice = null;
 let lookingUp = false; // a round of Lookup for Books saved without signal is under way
+let lookAgain = false; // asked for another round while one was under way (e.g. back online mid-round)
 
 // How the Book form differs when scanning and when typing.
 const ADDING_BY = {
@@ -276,12 +278,7 @@ function collectionScreen(collection, message) {
   lookUpButton && lookUpButton.addEventListener("click", () => lookUpMissing({ report: true }));
 
   const books = collection.books.length
-    ? el("ol", { class: "items books" }, ...collection.books.map(book => el("li", {},
-      el("a", { href: bookLink(collection, book), "aria-label": `Edit ${bookName(book)}` },
-        el("span", { class: book.details.title ? "title" : "title missing" }, bookTitle(book)),
-        el("span", { class: "copies" }, `× ${book.copies}`),
-        el("span", { class: "when" }, [book.details.author, book.isbn && `ISBN ${book.isbn}`,
-          record.onLoan(collection.id, book.id) && `${record.onLoan(collection.id, book.id)} on loan`].filter(Boolean).join(" · "))))))
+    ? el("ol", { class: "items books" }, ...collection.books.map(book => bookRow(collection, book)))
     : el("p", { class: "empty" }, "No Books yet. Scan one, or type an ISBN or title.");
 
   return [
@@ -298,6 +295,31 @@ function collectionScreen(collection, message) {
     lookUpButton || "",
     books,
   ];
+}
+
+/** One Book in a list: title, copies, author, ISBN and loans; opens the Book to edit. latest: marked as the last scanned. */
+function bookRow(collection, book, latest = false) {
+  return el("li", { class: latest ? "latest" : "" },
+    el("a", { href: bookLink(collection, book), "aria-label": `Edit ${bookName(book)}` },
+      el("span", { class: book.details.title ? "title" : "title missing" }, bookTitle(book)),
+      latest ? el("span", { class: "latest-tag" }, "Latest") : "",
+      el("span", { class: "copies" }, `× ${book.copies}`),
+      el("span", { class: "when" }, [book.details.author, book.isbn && `ISBN ${book.isbn}`,
+        record.onLoan(collection.id, book.id) && `${record.onLoan(collection.id, book.id)} on loan`].filter(Boolean).join(" · "))));
+}
+
+/**
+ * While a phone scans for this computer: the Collection's Books, newest first, with the one saved
+ * or counted last at the top and marked.
+ */
+function scanList(collection) {
+  const last = adding.lastBookId;
+  const books = [...collection.books].reverse().sort((a, b) => (b.id === last) - (a.id === last));
+  return el("section", { class: "scan-list", "aria-label": `Books in ${collection.name}` },
+    el("h2", {}, `${collection.name} · ${bookCount(collection)}`),
+    books.length
+      ? el("ol", { class: "items books" }, ...books.map(book => bookRow(collection, book, book.id === last)))
+      : el("p", { class: "empty" }, "Nothing scanned yet. Scan with your phone; each Book appears here."));
 }
 
 function scanScreen(collection, message) {
@@ -320,6 +342,7 @@ function scanScreen(collection, message) {
     scanner.element,
     phones.useMyPhoneButton(),
     back,
+    phones.isLinked() ? scanList(collection) : "",
   ];
 }
 
@@ -361,12 +384,14 @@ function bookFormScreen(collection, pending, message) {
       const scan = record.scanIsbn(collection.id, isbn, at);
       if (scan.outcome === COPY_ADDED) {
         if (!(await save())) return;
+        if (adding) adding.lastBookId = scan.book.id;
         return finishAdding(collection, thenNext, { notice: copyText(scan.book) });
       }
     }
     const result = record.addBook(collection.id, { isbn, details: form.details(), values: form.values(), lookup: form.lookupState() }, at);
     if (form.stopFor(result)) return;
     if (!(await save())) return;
+    if (adding) adding.lastBookId = result.book.id;
     finishAdding(collection, thenNext);
   }
   form.element.addEventListener("submit", event => { event.preventDefault(); saveBook(true); });
@@ -386,7 +411,8 @@ function bookFormScreen(collection, pending, message) {
 function finishAdding(collection, thenNext, message) {
   // A Book saved before its Lookup answered is looked up now, not only the next time shelfit opens.
   lookUpMissing();
-  if (!thenNext) { stopAdding(); return render(message); }
+  // A second quick tap may land after the first has already left the form.
+  if (!thenNext || !adding) { stopAdding(); return render(message); }
   if (adding.by === "scan") return resumeScanning();
   startTyping(collection.id, message);
 }
@@ -656,6 +682,7 @@ async function handleRead(read) {
     return render();
   }
   if (!(await save())) return;
+  if (adding) adding.lastBookId = scan.book.id;
   const alsoIn = scan.alsoIn.length ? ` Also in ${listOf(scan.alsoIn)}.` : "";
   adding.copyNotice = { bookId: scan.book.id, text: copyText(scan.book) + alsoIn };
   resumeScanning();
@@ -679,7 +706,8 @@ async function undoCopy(collection) {
  * asked for with the button). Redraws only screens where nothing is being typed.
  */
 async function lookUpMissing({ report = false } = {}) {
-  if (lookingUp || !record) return;
+  if (!record) return;
+  if (lookingUp) { lookAgain = true; return; }
   const waiting = record.booksAwaitingLookup();
   if (!waiting.length) return;
   if (!navigator.onLine) {
@@ -700,6 +728,7 @@ async function lookUpMissing({ report = false } = {}) {
   } finally {
     lookingUp = false;
   }
+  if (lookAgain) { lookAgain = false; return lookUpMissing({ report }); }
   const quietScreen = !adding && !/\/(details|book)\//.test(location.hash + "/") && !/^#(settings|export|help)/.test(location.hash);
   if (report) {
     const parts = [`Found ${plural(tally.found, "title")}`];

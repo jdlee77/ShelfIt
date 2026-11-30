@@ -60,9 +60,10 @@ test.describe("on a computer", () => {
     await page.getByRole("button", { name: "Save & scan next" }).click();
     await expect(page.getByRole("region", { name: "Phone scanner" })).toContainText(`Last scan: ${hatchet.isbn}`);
 
-    // The same book again: one more copy, just as with the camera.
+    // The same book again: one more copy, just as with the camera, shown in the computer's list.
     await photo(phone, hatchet.isbn);
     await expect(page.getByRole("status")).toContainText("Hatchet: now 2 copies.");
+    await expect(page.getByRole("region", { name: "Books in Box 1" }).locator("li.latest")).toContainText("× 2");
     await page.getByRole("button", { name: "Back to Box" }).click();
     await expect(listedTitles(page)).toHaveText(["Hatchet"]);
     await expect(page.locator(".books .copies")).toHaveText(["× 2"]);
@@ -89,6 +90,10 @@ test.describe("on a computer", () => {
     await expect(phone.locator(".sent")).toHaveText("Saved ✓");
     await expect(phone.locator(".phone-bar")).toHaveText("Linked to computer · scanning into Box 1");
     await expect(page.getByRole("region", { name: "Phone scanner" })).toContainText(`Last scan: ${hatchet.isbn}`);
+    // The computer lists what's been scanned, the last one marked.
+    const list = page.getByRole("region", { name: "Books in Box 1" });
+    await expect(list.getByRole("heading")).toHaveText("Box 1 · 1 Book · 1 copy");
+    await expect(list.locator("li.latest")).toContainText("Hatchet");
 
     // The next Book starts with the last one's Fields; the Pick list remembered "Good" and offers it on
     // the phone as it is typed.
