@@ -6,7 +6,8 @@ import { el, messageLine, plural } from "./dom.js";
 
 /**
  * ctx: { record() (the current Inventory record), save(), render(message), scanner, lookUpMissing(),
- * leaveWith(notice, hash), askBeforeDeleting(options), formatDate(iso) }.
+ * leaveWith(notice, hash), askBeforeDeleting(options), formatDate(iso), useMyPhoneButton() and formArea(...children)
+ * (from the Phone scanner) }.
  * Returns { screenFor(hash, message), onRead(read), stop(), bookPanel(collection, book), mainScreenLine(), deskTarget() }.
  */
 export function loanScreens(ctx) {
@@ -171,7 +172,7 @@ export function loanScreens(ctx) {
       el("h1", {}, mode === "lend" ? `Lend to ${borrower.name}` : "Return books"),
       el("p", { class: "meta" }, mode === "lend" ? `Scan each book ${borrower.name} is taking.` : "Scan each book coming back."),
       deskNotice(),
-      desk.pending ? choicePanel() : "",
+      desk.pending ? ctx.formArea(choicePanel()) : "",
       desk.pending ? "" : ctx.scanner.element,
       desk.pending ? "" : ctx.useMyPhoneButton(),
       desk.pending ? "" : typedForm,
