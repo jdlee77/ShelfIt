@@ -1,5 +1,5 @@
 // Inventory record: every rule about Collections, Books, Copies, Lookup results, the Purpose,
-// Fields and Pick lists lives here. Pure: no page, camera, network or storage access. The caller
+// Fields, Pick lists, Borrowers and Loans lives here. Pure: no page, camera, network or storage access. The caller
 // passes in the time ("now"), and the whole record turns into one plain JSON document for the Store.
 import { toIsbn13 } from "./isbn.js";
 import { PURPOSES, purposeById } from "./purposes.js";
@@ -18,6 +18,14 @@ export const DONE = "done";
 export const REFUSED = "refused";
 export const COPY_ADDED = "copy added"; // scanned a Book already in this Collection: one more Copy
 export const NEW_BOOK = "new book"; // scanned an ISBN not yet in this Collection: nothing saved yet
+export const LENT = "lent";
+export const RETURNED = "returned";
+export const NOT_IN_INVENTORY = "not in inventory"; // lending an ISBN no Collection holds
+export const CHOOSE_COLLECTION = "choose collection"; // lending an ISBN with copies in more than one Collection
+export const CHOOSE_LOAN = "choose loan"; // returning an ISBN that more than one Borrower has out
+
+export const DEFAULT_LOAN_DAYS = 14;
+const DAY_MS = 86400000;
 
 // Where a Book stands with Lookup. Typed Books without an ISBN have none.
 export const LOOKUP_PENDING = "pending"; // not looked up yet (no signal at the time)
@@ -32,15 +40,30 @@ export const CHANGED_SINCE_EXPORT = "changed since export";
 const refused = reason => ({ outcome: REFUSED, reason });
 const done = extra => ({ outcome: DONE, ...extra });
 
+const validLoanDays = days => Number.isInteger(days) && days >= 1 && days <= 365;
+const cleanBorrower = ({ name, phone, email, note } = {}) =>
+  ({ name: cleanText(name), phone: cleanText(phone), email: cleanText(email), note: cleanText(note) });
+const plural = (n, word) => `${n} ${n === 1 ? word : /[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}ies` : `${word}s`}`;
+const listOf = names => new Intl.ListFormat("en", { type: "conjunction" }).format(names);
+const bookName = book => book.details.title || `ISBN ${book.isbn}`;
+
 export class InventoryRecord {
   #collections;
   #fields; // [{ id, name, picks: [value] }], in Settings order
   #purpose; // a Purpose id, or undefined until one is chosen
+  #borrowers; // [{ id, name, phone, email, note }]
+  #loans; // [{ id, collectionId, bookId, borrowerId, borrowerName, title, isbn, lentAt, dueAt, returnedAt }]
+  #loansSetting; // true or false once chosen in Settings; undefined follows the Purpose
+  #loanDays; // the default loan period
 
   constructor(doc) {
     this.#collections = copy(doc?.collections ?? []);
     this.#fields = copy(doc?.fields ?? []);
     this.#purpose = doc?.purpose;
+    this.#borrowers = copy(doc?.borrowers ?? []);
+    this.#loans = copy(doc?.loans ?? []);
+    this.#loansSetting = doc?.loansSetting;
+    this.#loanDays = doc?.loanDays ?? DEFAULT_LOAN_DAYS;
   }
 
   static fromJSON(doc) {
@@ -48,7 +71,10 @@ export class InventoryRecord {
   }
 
   toJSON() {
-    return { purpose: this.#purpose, collections: copy(this.#collections), fields: copy(this.#fields) };
+    return {
+      purpose: this.#purpose, collections: copy(this.#collections), fields: copy(this.#fields),
+      borrowers: copy(this.#borrowers), loans: copy(this.#loans), loansSetting: this.#loansSetting, loanDays: this.#loanDays,
+    };
   }
 
   // ---- Purpose -------------------------------------------------------------------
@@ -128,9 +154,14 @@ export class InventoryRecord {
     return done();
   }
 
-  /** Delete a Collection and every Book in it. */
+  /** Delete a Collection and every Book in it; refused while any of its Copies are on Loan. */
   deleteCollection(collectionId) {
-    this.#collectionOrThrow(collectionId);
+    const collection = this.#collectionOrThrow(collectionId);
+    const out = this.#outLoans().filter(l => l.collectionId === collectionId);
+    if (out.length) {
+      return refused(`${plural(out.length, "copy")} from ${collection.name} ${out.length === 1 ? "is" : "are"} on loan `
+        + `(to ${listOf([...new Set(out.map(l => l.borrowerName))])}). Return them first.`);
+    }
     this.#collections = this.#collections.filter(c => c.id !== collectionId);
     return done();
   }
@@ -208,14 +239,22 @@ export class InventoryRecord {
     const collection = this.#collectionOrThrow(collectionId);
     const book = this.#bookOrThrow(collection, bookId);
     if (!Number.isInteger(copies) || copies < 1) return refused("A Book has at least 1 copy. To remove it, delete it.");
+    const onLoan = this.onLoan(collectionId, bookId);
+    if (copies < onLoan) return refused(`${plural(onLoan, "copy")} ${onLoan === 1 ? "is" : "are"} on loan, so there can't be fewer than ${onLoan}.`);
     if (copies !== book.copies) this.#markChanged(collection);
     book.copies = copies;
     return done({ book: copy(book) });
   }
 
+  /** Delete a Book; refused while any of its Copies are on Loan. Its returned Loans stay in the history. */
   deleteBook(collectionId, bookId) {
     const collection = this.#collectionOrThrow(collectionId);
     this.#bookOrThrow(collection, bookId);
+    const out = this.#outLoans().filter(l => l.bookId === bookId);
+    if (out.length) {
+      return refused(`${plural(out.length, "copy")} ${out.length === 1 ? "is" : "are"} on loan `
+        + `(to ${listOf([...new Set(out.map(l => l.borrowerName))])}). Return ${out.length === 1 ? "it" : "them"} first.`);
+    }
     collection.books = collection.books.filter(b => b.id !== bookId);
     this.#markChanged(collection);
     return done();
@@ -363,9 +402,15 @@ export class InventoryRecord {
 
   // ---- Settings --------------------------------------------------------------------
 
-  /** The Settings: the Purpose, and the Fields with their Pick lists by name. Never any Collections. */
+  /**
+   * The Settings: the Purpose, the Fields with their Pick lists by name, whether Loans are on (if
+   * chosen) and the default loan period. Never any Collections, Books, Borrowers or Loans.
+   */
   settings() {
-    return { purpose: this.#purpose, fields: this.fields().map(({ name, picks }) => ({ name, picks })) };
+    return {
+      purpose: this.#purpose, fields: this.fields().map(({ name, picks }) => ({ name, picks })),
+      ...(this.#loansSetting !== undefined && { loans: this.#loansSetting }), loanDays: this.#loanDays,
+    };
   }
 
   /**
@@ -378,10 +423,14 @@ export class InventoryRecord {
     const incoming = settings?.fields;
     const valid = Array.isArray(incoming) && incoming.every(f =>
       typeof f?.name === "string" && (f.picks === undefined || (Array.isArray(f.picks) && f.picks.every(p => typeof p === "string"))))
-      && (settings.purpose === undefined || PURPOSES.some(p => p.id === settings.purpose));
+      && (settings.purpose === undefined || PURPOSES.some(p => p.id === settings.purpose))
+      && (settings.loans === undefined || typeof settings.loans === "boolean")
+      && (settings.loanDays === undefined || validLoanDays(settings.loanDays));
     if (!valid) return refused("That isn't a shelfit Settings file.");
     const added = { fields: 0, values: 0 };
     if (settings.purpose) added.fields += this.setPurpose(settings.purpose).addedFields;
+    if (settings.loans !== undefined) this.setLoansOn(settings.loans); // refused (kept on) while Copies are out
+    if (settings.loanDays !== undefined) this.#loanDays = settings.loanDays;
     for (const { name, picks = [] } of incoming) {
       const clean = cleanText(name);
       if (!clean) continue;
@@ -397,7 +446,251 @@ export class InventoryRecord {
     return done({ added });
   }
 
+  // ---- Loans -----------------------------------------------------------------------
+
+  /** Whether Loans are on: as chosen in Settings, else as the Purpose says; always on while Copies are out. */
+  loansOn() {
+    if (this.#outLoans().length) return true;
+    return this.#loansSetting ?? Boolean(purposeById(this.#purpose).loans);
+  }
+
+  /** Turn Loans on or off in Settings. Turning them off is refused while any Copies are on Loan. */
+  setLoansOn(on) {
+    const out = this.#outLoans().length;
+    if (!on && out) return refused(`${plural(out, "copy")} ${out === 1 ? "is" : "are"} on loan. Loans stay on until they're returned.`);
+    this.#loansSetting = Boolean(on);
+    return done();
+  }
+
+  /** The default loan period, in days. */
+  loanDays() {
+    return this.#loanDays;
+  }
+
+  setLoanDays(days) {
+    if (!validLoanDays(days)) return refused("The loan period is a whole number of days, from 1 to 365.");
+    this.#loanDays = days;
+    return done();
+  }
+
+  /** The Borrowers, alphabetically, each with how many Copies they have out. */
+  borrowers() {
+    return this.#borrowers.map(b => ({ ...copy(b), out: this.#outLoans().filter(l => l.borrowerId === b.id).length }))
+      .sort((a, b) => alphabetical(a.name, b.name));
+  }
+
+  borrower(id) {
+    const borrower = this.#borrowers.find(b => b.id === id);
+    return borrower && copy(borrower);
+  }
+
+  /** Add a Borrower: { outcome: "added", borrower } or "refused" (no name, or the name is taken). */
+  addBorrower(details) {
+    const clean = cleanBorrower(details);
+    const problem = this.#borrowerProblem(clean);
+    if (problem) return refused(problem);
+    const borrower = { id: newId(), ...clean };
+    this.#borrowers.push(borrower);
+    return { outcome: ADDED, borrower: copy(borrower) };
+  }
+
+  /** Change a Borrower's name, contact details or note. Their Loans show the new name. */
+  editBorrower(id, details) {
+    const borrower = this.#borrowerOrThrow(id);
+    const clean = cleanBorrower(details);
+    const problem = this.#borrowerProblem(clean, borrower);
+    if (problem) return refused(problem);
+    Object.assign(borrower, clean);
+    for (const loan of this.#loans.filter(l => l.borrowerId === id)) {
+      if (loan.borrowerName !== clean.name) { loan.borrowerName = clean.name; this.#markLoanChanged(loan); }
+    }
+    return done();
+  }
+
+  /** Delete a Borrower; refused while they have Copies out. Their past Loans keep their name. */
+  deleteBorrower(id) {
+    const borrower = this.#borrowerOrThrow(id);
+    const out = this.#outLoans().filter(l => l.borrowerId === id).length;
+    if (out) return refused(`${borrower.name} has ${plural(out, "copy")} out. Return ${out === 1 ? "it" : "them"} first.`);
+    this.#borrowers = this.#borrowers.filter(b => b.id !== id);
+    return done();
+  }
+
+  /**
+   * Lend a Copy of the Book with this ISBN (as scanned or typed) to a Borrower. Outcomes:
+   * - { outcome: "lent", loan }
+   * - { outcome: "not in inventory", isbn }: no Collection holds it (the caller can offer to add it)
+   * - { outcome: "choose collection", options: [{ collectionId, bookId, name }] }: copies are in in
+   *   more than one Collection; lend with lendBook once one is chosen
+   * - { outcome: "refused", reason }: not an ISBN, or every copy is already out
+   */
+  lend(borrowerId, text, now) {
+    this.#borrowerOrThrow(borrowerId);
+    const isbn = toIsbn13(text);
+    if (!isbn) return refused("That's not an ISBN.");
+    const holding = this.#collections.flatMap(c => c.books.filter(b => b.isbn === isbn).map(book => ({ collection: c, book })));
+    if (!holding.length) return { outcome: NOT_IN_INVENTORY, isbn };
+    const withCopyIn = holding.filter(({ collection, book }) => this.onLoan(collection.id, book.id) < book.copies);
+    if (!withCopyIn.length) {
+      const copies = holding.reduce((total, { book }) => total + book.copies, 0);
+      const title = holding[0].book.details.title || `ISBN ${isbn}`;
+      return refused(copies === 1 ? `The only copy of ${title} is on loan.` : `All ${copies} copies of ${title} are on loan.`);
+    }
+    if (withCopyIn.length > 1) {
+      return { outcome: CHOOSE_COLLECTION,
+        options: withCopyIn.map(({ collection, book }) => ({ collectionId: collection.id, bookId: book.id, name: collection.name })) };
+    }
+    return this.lendBook(withCopyIn[0].collection.id, withCopyIn[0].book.id, borrowerId, now);
+  }
+
+  /** Lend a Copy of this Book to a Borrower, due back after the default loan period. */
+  lendBook(collectionId, bookId, borrowerId, now) {
+    const collection = this.#collectionOrThrow(collectionId);
+    const book = this.#bookOrThrow(collection, bookId);
+    const borrower = this.#borrowerOrThrow(borrowerId);
+    if (this.onLoan(collectionId, bookId) >= book.copies) {
+      return refused(book.copies === 1 ? `The only copy of ${bookName(book)} is on loan.` : `All ${book.copies} copies of ${bookName(book)} are on loan.`);
+    }
+    const loan = {
+      id: newId(), collectionId, bookId, borrowerId, borrowerName: borrower.name,
+      title: book.details.title, isbn: book.isbn, lentAt: now,
+      dueAt: new Date(Date.parse(now) + this.#loanDays * DAY_MS).toISOString(),
+    };
+    this.#loans.push(loan);
+    this.#markChanged(collection);
+    return { outcome: LENT, loan: this.#loanView(loan) };
+  }
+
+  /**
+   * Return a Copy of the Book with this ISBN. One Borrower has it out: { outcome: "returned", loan }.
+   * More than one: { outcome: "choose loan", loans } (return with returnLoan once one is chosen).
+   * None, or not an ISBN: { outcome: "refused", reason }.
+   */
+  returnIsbn(text, now) {
+    const isbn = toIsbn13(text);
+    if (!isbn) return refused("That's not an ISBN.");
+    const out = this.#outLoans().filter(l => this.#loanIsbn(l) === isbn);
+    if (!out.length) return refused("No copy of that book is on loan.");
+    if (out.length > 1) return { outcome: CHOOSE_LOAN, loans: out.map(l => this.#loanView(l)) };
+    return this.returnLoan(out[0].id, now);
+  }
+
+  returnLoan(loanId, now) {
+    const loan = this.#loanOrThrow(loanId);
+    if (loan.returnedAt) return refused("That copy has already been returned.");
+    loan.returnedAt = now;
+    this.#markLoanChanged(loan);
+    return { outcome: RETURNED, loan: this.#loanView(loan) };
+  }
+
+  /** Undo a Loan just made: it's removed as if it never happened. */
+  undoLend(loanId) {
+    const loan = this.#loanOrThrow(loanId);
+    this.#loans = this.#loans.filter(l => l !== loan);
+    this.#markLoanChanged(loan);
+    return done();
+  }
+
+  /** Undo a return just made: the Copy is out again. */
+  undoReturn(loanId) {
+    const loan = this.#loanOrThrow(loanId);
+    delete loan.returnedAt;
+    this.#markLoanChanged(loan);
+    return done();
+  }
+
+  /** Change when a Loan's Copy is due back (an ISO date and time). */
+  setDueDate(loanId, dueAt) {
+    const loan = this.#loanOrThrow(loanId);
+    if (Number.isNaN(Date.parse(dueAt))) return refused("That isn't a date.");
+    if (Date.parse(dueAt) < Date.parse(loan.lentAt)) return refused("A Loan can't be due before it was lent.");
+    if (dueAt !== loan.dueAt) this.#markLoanChanged(loan);
+    loan.dueAt = dueAt;
+    return done();
+  }
+
+  /** How many Copies of a Book are on Loan now. */
+  onLoan(collectionId, bookId) {
+    return this.#outLoans().filter(l => l.collectionId === collectionId && l.bookId === bookId).length;
+  }
+
+  /** Every Loan still out, overdue first, then by Due date. Each has { overdue } as of now. */
+  currentLoans(now) {
+    return this.#outLoans().map(l => this.#loanView(l, now))
+      .sort((a, b) => (b.overdue - a.overdue) || a.dueAt.localeCompare(b.dueAt));
+  }
+
+  /** { out, overdue }: how many Copies are on Loan, and how many of those are overdue, as of now. */
+  loanCounts(now) {
+    const out = this.#outLoans();
+    return { out: out.length, overdue: out.filter(l => Date.parse(l.dueAt) < Date.parse(now)).length };
+  }
+
+  /** A Book's Loans, current and past, newest first. */
+  bookLoans(collectionId, bookId, now) {
+    return this.#loans.filter(l => l.collectionId === collectionId && l.bookId === bookId)
+      .map(l => this.#loanView(l, now)).sort((a, b) => b.lentAt.localeCompare(a.lentAt));
+  }
+
+  /** A Borrower's Loans, current and past, newest first. */
+  borrowerLoans(borrowerId, now) {
+    return this.#loans.filter(l => l.borrowerId === borrowerId)
+      .map(l => this.#loanView(l, now)).sort((a, b) => b.lentAt.localeCompare(a.lentAt));
+  }
+
+  /** Every Loan, current and past, oldest first: for the Export. */
+  allLoans(now) {
+    return this.#loans.map(l => this.#loanView(l, now));
+  }
+
   // ---- Inside ----------------------------------------------------------------------
+
+  #outLoans() {
+    return this.#loans.filter(l => !l.returnedAt);
+  }
+
+  /** A Loan as callers see it, with the Book's current Title, ISBN and Collection name where it still exists. */
+  #loanView(loan, now) {
+    const collection = this.#findCollection(loan.collectionId);
+    const book = collection?.books.find(b => b.id === loan.bookId);
+    return {
+      ...copy(loan),
+      title: book?.details.title || loan.title || "",
+      isbn: book?.isbn ?? loan.isbn,
+      collectionName: collection?.name ?? "",
+      overdue: Boolean(now) && !loan.returnedAt && Date.parse(loan.dueAt) < Date.parse(now),
+    };
+  }
+
+  #loanIsbn(loan) {
+    return this.#findCollection(loan.collectionId)?.books.find(b => b.id === loan.bookId)?.isbn ?? loan.isbn;
+  }
+
+  /** A Loan changing changes its Collection's Export (the On loan column and the Loans sheet). */
+  #markLoanChanged(loan) {
+    const collection = this.#findCollection(loan.collectionId);
+    if (collection) this.#markChanged(collection);
+  }
+
+  #loanOrThrow(id) {
+    const loan = this.#loans.find(l => l.id === id);
+    if (!loan) throw new Error(`No Loan with id ${id}`);
+    return loan;
+  }
+
+  #borrowerOrThrow(id) {
+    const borrower = this.#borrowers.find(b => b.id === id);
+    if (!borrower) throw new Error(`No Borrower with id ${id}`);
+    return borrower;
+  }
+
+  #borrowerProblem(details, except) {
+    if (!details.name) return "Give the Borrower a name first.";
+    if (this.#borrowers.some(b => b !== except && sameText(b.name, details.name))) {
+      return `There's already a Borrower called ${details.name}. Add something to tell them apart, such as a surname.`;
+    }
+    return null;
+  }
 
   #findCollection(id) {
     return this.#collections.find(c => c.id === id);

@@ -9,9 +9,10 @@ const SUMMARY = "Summary";
 const MAX_SHEET_NAME = 31;
 // Excel won't open a sheet name containing these, or one that starts or ends with an apostrophe.
 const FORBIDDEN = /[:\\/?*[\]]/g;
+const LOANS = "Loans";
 // Names no Collection sheet may take (compared without regard to case):
-// our own Summary sheet, and "History", which Excel reserves.
-const TAKEN_NAMES = [SUMMARY, "History"];
+// our own Summary and Loans sheets, and "History", which Excel reserves.
+const TAKEN_NAMES = [SUMMARY, LOANS, "History"];
 const byTitle = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
 /**
@@ -21,8 +22,11 @@ const byTitle = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensiti
  * text, so Excel shows every digit. A Collection with Notes has them at the top of its sheet, one
  * row per line, then a blank row, then the table. Books are listed by Title, untitled ones last in
  * scan order. Text with line breaks (such as Notes in the Summary) is set to wrap in Excel.
+ * When Loans are on (or ever used), each Collection sheet has an On loan column, and a Loans sheet
+ * after them lists every current and past Loan of the included Collections' Books, by Borrower
+ * name only: Borrowers' contact details never leave the phone this way.
  */
-export function buildExport(record, collectionIds) {
+export function buildExport(record, collectionIds, now = new Date().toISOString()) {
   const included = collectionIds && new Set(collectionIds);
   const collections = record.collections().filter(c => !included || included.has(c.id));
   const word = record.collectionWord().one;
@@ -35,6 +39,8 @@ export function buildExport(record, collectionIds) {
       ...collections.map(c => [c.name, new Date(c.createdAt), c.books.length, copiesIn(c), c.notes ?? ""])],
   };
   const fields = record.fields();
+  const loans = record.allLoans(now);
+  const withLoans = record.loansOn() || loans.length > 0;
   const sheets = collections.map((collection, i) => {
     // Blank lines inside the Notes are left out, so the only blank row is the one before the table.
     const lines = (collection.notes ?? "").split("\n").map(line => line.trim()).filter(Boolean);
@@ -46,15 +52,30 @@ export function buildExport(record, collectionIds) {
       headerRow: notes.length,
       rows: [
         ...notes,
-        ["ISBN", "Title", "Author", "Publisher", "Year", "Copies", ...fields.map(f => f.name), "First scanned"],
+        ["ISBN", "Title", "Author", "Publisher", "Year", "Copies", ...(withLoans ? ["On loan"] : []),
+          ...fields.map(f => f.name), "First scanned"],
         ...[...titled, ...untitled].map(book => [
           book.isbn ?? "", book.details.title, book.details.author, book.details.publisher, yearCell(book.details.year),
-          book.copies, ...fields.map(f => book.values?.[f.id] ?? ""), new Date(book.firstScannedAt),
+          book.copies, ...(withLoans ? [record.onLoan(collection.id, book.id)] : []),
+          ...fields.map(f => book.values?.[f.id] ?? ""), new Date(book.firstScannedAt),
         ]),
       ],
     };
   });
-  return { sheets: [summary, ...sheets] };
+  if (!withLoans) return { sheets: [summary, ...sheets] };
+  const exported = new Set(collections.map(c => c.id));
+  const loanSheet = {
+    name: LOANS,
+    headerRow: 0,
+    rows: [
+      ["Title", "ISBN", word, "Borrower", "Lent", "Due", "Returned"],
+      ...loans.filter(l => exported.has(l.collectionId)).map(l => [
+        l.title, l.isbn ?? "", l.collectionName, l.borrowerName, new Date(l.lentAt), new Date(l.dueAt),
+        l.returnedAt ? new Date(l.returnedAt) : "",
+      ]),
+    ],
+  };
+  return { sheets: [summary, ...sheets, loanSheet] };
 }
 
 /** A plain four-digit year as a number (so Excel can sort and filter it); anything else as typed. */

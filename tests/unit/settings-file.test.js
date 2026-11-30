@@ -25,6 +25,7 @@ test("a Settings file loaded on another phone gives it the same Purpose, Fields 
       { name: "Condition", picks: ["Good"] }, { name: "Price", picks: [] }, { name: "Category", picks: [] },
       { name: "Shelf mark", picks: [] },
     ],
+    loanDays: 14,
   });
 });
 

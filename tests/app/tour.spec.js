@@ -68,3 +68,13 @@ test("Jon Lee is credited as the author, linking to his contact page in a new ta
   }
   await expect(page.locator('meta[name="author"]')).toHaveAttribute("content", "Jon Lee");
 });
+
+test("with Loans on, the tour has a Lend books step; a book sale's tour doesn't", async ({ page }) => {
+  await start(page, "Classroom or school set");
+  await page.goto("/#help/1");
+  const total = tourSteps({ one: "Class set", many: "Class sets" }, { loans: true }).length;
+  await expect(page.getByText(`Step 1 of ${total}`)).toBeVisible();
+  expect(total).toBe(TOUR_STEPS.length + 1);
+  await page.goto(`/#help/${total - 1}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Lend books" })).toBeVisible();
+});

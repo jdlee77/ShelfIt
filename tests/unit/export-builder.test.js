@@ -129,3 +129,50 @@ test("a name that cleans to nothing gets the Purpose's word as its sheet name", 
   assert.deepEqual(sheetNamesFor(["[]", "'Quoted'"]), ["Summary", "Collection", "Quoted"]);
   assert.deepEqual(sheetNamesFor(["[]", "??"], "sale"), ["Summary", "Box", "Box (2)"]);
 });
+
+// ---- Loans in the Export ------------------------------------------------------------------
+
+/** A classroom shelf with Hatchet (2 copies, one lent to Sam) and The Odyssey (lent and returned by Ana). */
+function classroomWithLoans() {
+  const record = new InventoryRecord();
+  record.setPurpose("classroom");
+  const { collection: shelf } = record.createCollection("Shelf A", "2026-11-20T16:00:00.000Z");
+  const { book: hatchet } = record.addBook(shelf.id, { isbn: HATCHET, details: { title: "Hatchet" } }, "2026-11-30T17:00:00.000Z");
+  record.setCopies(shelf.id, hatchet.id, 2);
+  record.addBook(shelf.id, { isbn: ODYSSEY, details: { title: "The Odyssey" } }, "2026-11-30T17:01:00.000Z");
+  const { borrower: sam } = record.addBorrower({ name: "Sam", phone: "555 0100", email: "sam@example.org" });
+  const { borrower: ana } = record.addBorrower({ name: "Ana" });
+  record.lend(sam.id, HATCHET, "2026-12-01T17:00:00.000Z");
+  const { loan } = record.lend(ana.id, ODYSSEY, "2026-12-01T18:00:00.000Z");
+  record.returnLoan(loan.id, "2026-12-05T17:00:00.000Z");
+  return record;
+}
+
+test("with Loans on, each Collection sheet has an On loan column after Copies", () => {
+  const [, sheet] = buildExport(classroomWithLoans()).sheets;
+  assert.deepEqual(sheet.rows.map(r => r.slice(0, 7)), [
+    ["ISBN", "Title", "Author", "Publisher", "Year", "Copies", "On loan"],
+    [HATCHET, "Hatchet", "", "", "", 2, 1],
+    [ODYSSEY, "The Odyssey", "", "", "", 1, 0],
+  ]);
+});
+
+test("a Loans sheet comes last, with every current and past Loan, by Borrower name only", () => {
+  const sheets = buildExport(classroomWithLoans()).sheets;
+  assert.deepEqual(sheets.map(s => s.name), ["Summary", "Shelf A", "Loans"]);
+  assert.deepEqual(sheets[2].rows, [
+    ["Title", "ISBN", "Class set", "Borrower", "Lent", "Due", "Returned"],
+    ["Hatchet", HATCHET, "Shelf A", "Sam", new Date("2026-12-01T17:00:00.000Z"), new Date("2026-12-15T17:00:00.000Z"), ""],
+    ["The Odyssey", ODYSSEY, "Shelf A", "Ana", new Date("2026-12-01T18:00:00.000Z"), new Date("2026-12-15T18:00:00.000Z"),
+      new Date("2026-12-05T17:00:00.000Z")],
+  ]);
+  assert.doesNotMatch(JSON.stringify(sheets), /555 0100|sam@example\.org/, "no contact details");
+});
+
+test("without Loans there's no On loan column and no Loans sheet; a Collection can't be called Loans", () => {
+  assert.equal(buildExport(sampleRecord()).sheets.some(s => s.name === "Loans"), false);
+  assert.equal(buildExport(sampleRecord()).sheets[1].rows[0].includes("On loan"), false);
+  const record = classroomWithLoans();
+  record.createCollection("loans", "2026-11-20T16:00:00.000Z");
+  assert.deepEqual(buildExport(record).sheets.map(s => s.name), ["Summary", "Shelf A", "loans (2)", "Loans"]);
+});

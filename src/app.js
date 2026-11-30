@@ -16,12 +16,14 @@ import { el, messageLine, plural, question } from "./dom.js";
 import { startOffline, keepStoredData, UPDATING } from "./offline.js";
 import { homeScreenPrompt } from "./install-prompt.js";
 import { tourScreen, tourOffer, madeBy } from "./tour.js";
+import { loanScreens } from "./loans-screens.js";
 
 const main = document.querySelector("main");
 
 let store;
 let record;
 let scanner;
+let loans; // the Loans screens (see loans-screens.js)
 // While adding Books to a Collection: { collectionId, by: "scan" | "typing", pending, copyNotice }.
 // pending: what the Book form or the "not an ISBN" screen shows: { isbn, at, alsoIn } for a new
 // ISBN read, { notIsbn: text } for a code that isn't an ISBN, { typed: true } when typing; null
@@ -55,6 +57,13 @@ async function start() {
     return;
   }
   scanner = createScanner({ onRead });
+  loans = loanScreens({
+    record: () => record, save, render, scanner, lookUpMissing, askBeforeDeleting, formatDate,
+    leaveWith(notice, hash) {
+      nextNotice = notice;
+      if (location.hash === hash) { render(notice && { notice }); nextNotice = null; } else location.hash = hash;
+    },
+  });
   addEventListener("hashchange", () => {
     stopAdding();
     render(nextNotice && { notice: nextNotice });
@@ -83,10 +92,12 @@ function render(message) {
   const collection = collectionId && record.collection(decodeURIComponent(collectionId));
   const book = collection && page === "book" && record.book(collection.id, decodeURIComponent(bookId ?? ""));
   const tourStep = location.hash.match(/^#help(?:\/(\d+))?$/);
-  const screen = tourStep ? tourScreen(Number(tourStep[1] ?? 1), record.collectionWord())
+  const loanScreen = record.purpose() && loans.screenFor(location.hash, message);
+  const screen = tourStep ? tourScreen(Number(tourStep[1] ?? 1), record.collectionWord(), { loans: record.loansOn() })
     : location.hash === "#settings" ? settingsScreen({ record, save, render, message })
     : location.hash === "#export" ? exportScreen(message)
     : !record.purpose() ? purposeScreen()
+    : loanScreen ? loanScreen
     : !collection ? collectionListScreen(message)
     : page === "details" ? collectionDetailsScreen(collection, message)
     : book ? bookEditScreen(collection, book, message)
@@ -155,11 +166,14 @@ function collectionListScreen(message) {
   const exportButton = el("button", { type: "button", class: "export" }, "Export");
   exportButton.disabled = collections.length === 0;
   exportButton.addEventListener("click", () => { location.hash = "#export"; });
+  const bottom = record.loansOn()
+    ? el("div", { class: "main-buttons" }, el("a", { href: "#loans", class: "button secondary" }, "Loans"), exportButton)
+    : exportButton;
 
   return [
     el("nav", { class: "top" }, el("a", { href: "#help" }, "Help"), el("a", { href: "#settings" }, "Settings")),
     el("h1", {}, many), messageLine(message), tourOffer(), homeScreenPrompt({ count: collections.length, word: record.collectionWord() }),
-    reminder || "", form, list, exportButton, madeBy(),
+    reminder || "", record.loansOn() ? loans.mainScreenLine() : "", form, list, bottom, madeBy(),
   ];
 }
 
@@ -251,7 +265,8 @@ function collectionScreen(collection, message) {
       el("a", { href: bookLink(collection, book), "aria-label": `Edit ${bookName(book)}` },
         el("span", { class: book.details.title ? "title" : "title missing" }, bookTitle(book)),
         el("span", { class: "copies" }, `× ${book.copies}`),
-        el("span", { class: "when" }, [book.details.author, book.isbn && `ISBN ${book.isbn}`].filter(Boolean).join(" · "))))))
+        el("span", { class: "when" }, [book.details.author, book.isbn && `ISBN ${book.isbn}`,
+          record.onLoan(collection.id, book.id) && `${record.onLoan(collection.id, book.id)} on loan`].filter(Boolean).join(" · "))))))
     : el("p", { class: "empty" }, "No Books yet. Scan one, or type an ISBN or title.");
 
   return [
@@ -382,7 +397,8 @@ function bookEditScreen(collection, book, message) {
     event.preventDefault();
     const result = record.editBook(collection.id, book.id, { isbn: form.isbn(), details: form.details(), values: form.values() });
     if (form.stopFor(result)) return;
-    record.setCopies(collection.id, book.id, copies);
+    const copiesResult = record.setCopies(collection.id, book.id, copies);
+    if (form.stopFor(copiesResult)) return;
     // What Lookup found while the form was open is kept too (it only fills blank details).
     if (form.lookupState() !== LOOKUP_PENDING && record.book(collection.id, book.id).isbn) {
       record.applyLookup(collection.id, book.id, record.book(collection.id, book.id).isbn,
@@ -395,7 +411,8 @@ function bookEditScreen(collection, book, message) {
     label: "Are you sure?", text: [el("strong", {}, "Are you sure? "), `This deletes ${bookName(book)} from ${collection.name}.`],
     yes: "Yes, delete it", no: "Keep it",
     async onYes() {
-      record.deleteBook(collection.id, book.id);
+      const result = record.deleteBook(collection.id, book.id);
+      if (result.outcome === REFUSED) return render(result.reason);
       if (!(await save())) return;
       nextNotice = `Deleted ${bookName(book)} from ${collection.name}.`;
       location.hash = collectionLink(collection);
@@ -411,6 +428,7 @@ function bookEditScreen(collection, book, message) {
     el("p", { class: "meta" }, "First scanned ", el("time", { datetime: book.firstScannedAt }, formatDateTime(book.firstScannedAt))),
     messageLine(message),
     form.element,
+    ...(record.loansOn() ? loans.bookPanel(collection, book) : []),
     el("h2", {}, "Delete"),
     el("p", { class: "small" }, `To move this Book to another ${one}, delete it here, then scan it into that ${one}.`),
     deleteButton,
@@ -451,7 +469,8 @@ function collectionDetailsScreen(collection, message) {
       + "It can't be undone; Export first if you need a copy.", unsentWarning(collection)],
     yes: `Yes, delete ${collection.name}`,
     async onYes() {
-      record.deleteCollection(collection.id);
+      const result = record.deleteCollection(collection.id);
+      if (result.outcome === REFUSED) return render(result.reason);
       if (!(await save())) return;
       nextNotice = `Deleted the ${one} ${collection.name}.`;
       location.hash = "#";
@@ -593,6 +612,7 @@ function fieldInput(field, value) {
 
 /** A code read by the camera: one more Copy, a new Book to fill in, or not an ISBN at all. */
 async function onRead(read) {
+  if (await loans.onRead(read)) return; // lending or returning
   if (!adding) return; // scanning was stopped while this code was being read
   const collectionId = adding.collectionId;
   const scan = record.scanIsbn(collectionId, read.raw, read.at);
@@ -700,6 +720,7 @@ function isSafeToSwitch() {
 
 function stopAdding() {
   adding = null;
+  loans?.stop();
   scanner?.stop();
 }
 
