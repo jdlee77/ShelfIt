@@ -35,6 +35,7 @@ let adding = null;
 // A notice to show on the next screen drawn after leaving this one (e.g. "Deleted the Box ...").
 let nextNotice = null;
 let lookingUp = false; // a round of Lookup for Books saved without signal is under way
+let lookAgain = false; // asked for another round while one was under way (e.g. back online mid-round)
 
 // How the Book form differs when scanning and when typing.
 const ADDING_BY = {
@@ -383,14 +384,14 @@ function bookFormScreen(collection, pending, message) {
       const scan = record.scanIsbn(collection.id, isbn, at);
       if (scan.outcome === COPY_ADDED) {
         if (!(await save())) return;
-        adding.lastBookId = scan.book.id;
+        if (adding) adding.lastBookId = scan.book.id;
         return finishAdding(collection, thenNext, { notice: copyText(scan.book) });
       }
     }
     const result = record.addBook(collection.id, { isbn, details: form.details(), values: form.values(), lookup: form.lookupState() }, at);
     if (form.stopFor(result)) return;
     if (!(await save())) return;
-    adding.lastBookId = result.book.id;
+    if (adding) adding.lastBookId = result.book.id;
     finishAdding(collection, thenNext);
   }
   form.element.addEventListener("submit", event => { event.preventDefault(); saveBook(true); });
@@ -410,7 +411,8 @@ function bookFormScreen(collection, pending, message) {
 function finishAdding(collection, thenNext, message) {
   // A Book saved before its Lookup answered is looked up now, not only the next time shelfit opens.
   lookUpMissing();
-  if (!thenNext) { stopAdding(); return render(message); }
+  // A second quick tap may land after the first has already left the form.
+  if (!thenNext || !adding) { stopAdding(); return render(message); }
   if (adding.by === "scan") return resumeScanning();
   startTyping(collection.id, message);
 }
@@ -680,7 +682,7 @@ async function handleRead(read) {
     return render();
   }
   if (!(await save())) return;
-  adding.lastBookId = scan.book.id;
+  if (adding) adding.lastBookId = scan.book.id;
   const alsoIn = scan.alsoIn.length ? ` Also in ${listOf(scan.alsoIn)}.` : "";
   adding.copyNotice = { bookId: scan.book.id, text: copyText(scan.book) + alsoIn };
   resumeScanning();
@@ -704,7 +706,8 @@ async function undoCopy(collection) {
  * asked for with the button). Redraws only screens where nothing is being typed.
  */
 async function lookUpMissing({ report = false } = {}) {
-  if (lookingUp || !record) return;
+  if (!record) return;
+  if (lookingUp) { lookAgain = true; return; }
   const waiting = record.booksAwaitingLookup();
   if (!waiting.length) return;
   if (!navigator.onLine) {
@@ -725,6 +728,7 @@ async function lookUpMissing({ report = false } = {}) {
   } finally {
     lookingUp = false;
   }
+  if (lookAgain) { lookAgain = false; return lookUpMissing({ report }); }
   const quietScreen = !adding && !/\/(details|book)\//.test(location.hash + "/") && !/^#(settings|export|help)/.test(location.hash);
   if (report) {
     const parts = [`Found ${plural(tally.found, "title")}`];
