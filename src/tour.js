@@ -21,7 +21,17 @@ export function tourSteps({ one, many }, { loans = false } = {}) {
       points: [
         `A ${one} is a group of books you count together.`,
         "A Book is one title in one edition. Copies says how many of it you counted.",
-        "Everything stays on this phone until you Export it.",
+        "Use it on a phone on its own, or on a computer with your phone as the scanner.",
+        "Everything stays on this device until you Export it.",
+      ],
+    },
+    {
+      title: "Find your way around",
+      intro: "shelfit is laid out for the screen you're on.",
+      points: [
+        `On a phone, the bar across the top has Help and Settings on the right, and a back link on the left inside a ${one}.`,
+        `On a computer, the sidebar lists every ${one} with its count, and has ${loans ? "Loans, " : ""}Phone scanner, Export, Help and Settings.`,
+        "Settings ends with the version you're running, so you can tell when an update has arrived.",
       ],
     },
     {
@@ -29,7 +39,7 @@ export function tourSteps({ one, many }, { loans = false } = {}) {
       intro: `Your Purpose (a book sale, a library, a classroom...) sets the word shelfit uses, now ${one}, and adds a few `
         + "starter Fields. Fields are the extra details you record for every Book, such as Condition or Price.",
       points: [
-        "Change the Purpose any time in Settings (top right on a phone; in the sidebar on a computer). It never removes anything.",
+        "Change the Purpose any time in Settings. It never removes anything.",
         "Add a Field: type a name under New Field, then tap Add Field. Use ↑ and ↓ to set the order.",
         "Rename or remove a Field any time. Removing one also removes its values from saved Books.",
       ],
@@ -42,7 +52,7 @@ export function tourSteps({ one, many }, { loans = false } = {}) {
         "Pick lists grow by themselves as you count.",
         "Fix a typo in Settings: open the Field's Pick list and tap Rename.",
         "Save Settings file to share your Purpose, Fields and Pick lists with a helper, who taps Load Settings file "
-          + `on their phone. ${many} and Books are never part of it.`,
+          + `on their device. ${many} and Books are never part of it.`,
       ],
       action: { label: "Open Settings", href: "#settings" },
     },
@@ -62,7 +72,9 @@ export function tourSteps({ one, many }, { loans = false } = {}) {
       points: [
         "When it reads one it beeps, flashes and buzzes, then looks up the title, author, publisher and year.",
         "Check the details, fill in your Fields, then tap Save & scan next to keep going.",
-        "Struggling to read one? Tap the picture to take a still shot, zoom in, turn on the flashlight, or use Take a photo.",
+        "The camera starts on the phone's main back lens at 1.0×. Use the Zoom slider for small barcodes, "
+          + "or choose another lens from the Camera list.",
+        "Struggling to read one? Tap the picture for a still shot, turn on the flashlight, or use Take a photo.",
         "Each new Book starts with the previous Book's Field values, so change only what's different.",
       ],
     },
@@ -87,6 +99,28 @@ export function tourSteps({ one, many }, { loans = false } = {}) {
       ],
     },
     {
+      title: "Link your phone to a computer",
+      intro: "Working at a computer? Use your phone as its scanner. The computer keeps the records; the phone does the scanning.",
+      points: [
+        "On the computer, choose Phone scanner in the sidebar. It shows a QR code.",
+        "Scan that code with your phone's camera. It opens shelfit on the phone, linked to the computer.",
+        "Or, in shelfit on the phone, go to Settings → Phone scanner → Scan a computer's code, or type the code shown under the QR code.",
+        "A code works for one phone, for 10 minutes. Both devices need internet; the same Wi-Fi works best.",
+      ],
+      action: { label: "Open Phone scanner", href: "#phone" },
+    },
+    {
+      title: "Scan from your phone",
+      intro: `Once linked, you can count a whole ${one} from the phone without touching the computer.`,
+      points: [
+        `Open a ${one} on the computer. The phone shows its Scan button: tap it to start the camera.`,
+        "Each new Book opens the Book form on both screens, with the details looked up. Fill it in on the phone and tap Save & scan next.",
+        `The computer lists the ${one}'s Books as they arrive, newest first, with the latest marked; a second copy counts there too.`,
+        ...(loans ? ["At the Lend or Return desk on the computer, the phone scans the books going out or coming back."] : []),
+        "Tap Stop on the phone, or Use this computer's camera instead on the computer, to unlink. Nothing is kept on the phone.",
+      ],
+    },
+    {
       title: "Fix mistakes",
       intro: "Nothing is final: you can correct anything at any time.",
       points: [
@@ -97,10 +131,10 @@ export function tourSteps({ one, many }, { loans = false } = {}) {
     },
     {
       title: "Export and share",
-      intro: `The Export is the only copy of your ${many} that leaves this phone, so send it often.`,
+      intro: `The Export is the only copy of your ${many} that leaves this device, so send it often.`,
       points: [
-        `On the main screen, tap Export. Untick any ${many} to leave out, then tap Export again.`,
-        "Your phone's Share menu opens: send the workbook by email, Teams, Drive and so on.",
+        `Tap Export. Untick any ${many} to leave out, then tap Export again.`,
+        "On a phone, the Share menu opens: send the workbook by email, Teams, Drive and so on. On a computer, it downloads.",
         `The workbook has a Summary sheet, then one sheet per ${one}, with Books listed by Title.`,
         `Each ${one} shows Not exported yet, Exported or Changed since export, and a reminder counts the ones still to send.`,
       ],
@@ -109,7 +143,7 @@ export function tourSteps({ one, many }, { loans = false } = {}) {
       title: "Lend books",
       intro: "Loans records who has which copy, and when it's due back.",
       points: [
-        "Tap Loans on the main screen, then Lend. Choose someone (or add them), then scan each book they're taking.",
+        "Tap Loans (on the main screen, or in the sidebar on a computer), then Lend. Choose someone (or add them), then scan each book they're taking.",
         "To take books back, tap Return and scan each one. You can also return a book from the Loans list.",
         "Each Loan is due back after the loan period (set in Settings). Overdue ones are listed first, "
           + "and if you've saved a phone number or email, Send a reminder opens a ready-made message.",
@@ -123,7 +157,7 @@ export function tourSteps({ one, many }, { loans = false } = {}) {
         "Add shelfit to your home screen so it opens like an app. On iPhone: tap Share, then Add to Home Screen.",
         "On iPhone, do that before counting: the Home Screen app keeps its own data, separate from Safari.",
         "Safari can delete a website's saved data after about seven days without a visit. The Home Screen app keeps it.",
-        "Tap Help on the main screen to see this tour again.",
+        "Updates arrive by themselves: close shelfit and open it again to switch. Tap Help to see this tour again.",
       ],
     },
   ];
@@ -181,7 +215,7 @@ export function tourOffer() {
   const notNow = el("button", { type: "button", class: "secondary small-button" }, "Not now");
   const box = el("aside", { class: "tour-offer", "aria-label": "Take the tour" },
     el("p", {}, el("strong", {}, "New to shelfit? "),
-      "A two-minute tour shows how to scan Books, count copies, fix mistakes and Export."),
+      "A short tour shows how to scan Books, count copies, use your phone as a computer's scanner, fix mistakes and Export."),
     el("div", { class: "row" }, el("a", { href: tourLink(1), class: "button small-button" }, "Take the tour"), notNow));
   notNow.addEventListener("click", () => { rememberOffered(); box.remove(); });
   return box;

@@ -4,6 +4,7 @@ import { tourSteps } from "../../src/tour.js";
 import { start } from "./helpers.js";
 
 const TOUR_STEPS = tourSteps({ one: "Box", many: "Boxes" }); // worded for a book sale
+const stepNumber = title => TOUR_STEPS.findIndex(step => step.title === title) + 1;
 
 const offer = page => page.getByRole("complementary", { name: "Take the tour" });
 
@@ -37,7 +38,7 @@ test("after choosing a Purpose, the tour is offered; it walks through every step
 
 test("the Purpose and Fields step opens Settings, and Help brings the tour back", async ({ page }) => {
   await start(page);
-  await page.goto("/#help/2");
+  await page.goto(`/#help/${stepNumber("Your Purpose and Fields")}`);
   await expect(page.getByRole("heading", { level: 1, name: "Your Purpose and Fields" })).toBeVisible();
   await expect(page.locator(".tour-intro")).toContainText("now Box");
   await page.getByRole("link", { name: "Open Settings" }).click();
@@ -77,4 +78,23 @@ test("with Loans on, the tour has a Lend books step; a book sale's tour doesn't"
   expect(total).toBe(TOUR_STEPS.length + 1);
   await page.goto(`/#help/${total - 1}`);
   await expect(page.getByRole("heading", { level: 1, name: "Lend books" })).toBeVisible();
+});
+
+test("the tour covers the Phone scanner: linking a phone to a computer, and scanning from it", async ({ page }) => {
+  await start(page);
+  await page.goto(`/#help/${stepNumber("Link your phone to a computer")}`);
+  await expect(page.locator(".tour-points")).toContainText("Scan that code with your phone's camera");
+  await page.getByRole("link", { name: "Next" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Scan from your phone" })).toBeVisible();
+  await expect(page.locator(".tour-points")).toContainText("Open a Box on the computer");
+  await page.getByRole("link", { name: "Back" }).click();
+  await page.getByRole("link", { name: "Open Phone scanner" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Phone scanner" })).toBeVisible();
+});
+
+test("with Loans on, the phone scanner step mentions the Lend and Return desks", () => {
+  const withLoans = tourSteps({ one: "Class set", many: "Class sets" }, { loans: true });
+  const step = withLoans.find(s => s.title === "Scan from your phone");
+  expect(step.points.join(" ")).toContain("Lend or Return desk");
+  expect(TOUR_STEPS.find(s => s.title === "Scan from your phone").points.join(" ")).not.toContain("Lend or Return desk");
 });
