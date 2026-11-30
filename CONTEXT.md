@@ -66,6 +66,10 @@ _Avoid_: remote, paired phone, client, companion
 The connection between a computer and its Phone scanner, made by scanning a one-time linking code shown on the computer, and ended with Unlink or when the connection is lost for good.
 _Avoid_: pair, sync, session, connection
 
+**Dataset file**:
+Everything recorded in shelfit (every Collection with its Books and Notes, the Purpose, Fields and Pick lists, Borrowers and Loans) as one compact .json file, for sharing with someone or moving to another device. Loading one asks whether to add it to this device's (nothing here is removed; Borrowers are matched by name) or replace everything here. It isn't an Export: saving one doesn't mark Collections as exported.
+_Avoid_: backup, import, database
+
 **Export**:
-An Excel workbook holding a Summary sheet, then one sheet per included Collection. The Export is the only copy of the inventory that exists off the phone.
+An Excel workbook holding a Summary sheet, then one sheet per included Collection. The Export (and any Dataset file saved) are the only copies of the inventory that exist off the device.
 _Avoid_: backup, report

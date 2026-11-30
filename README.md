@@ -8,7 +8,7 @@ A phone web app for counting books. You choose what it's for (a personal library
 
 For libraries and classrooms, **Loans** records who has which copy: choose a Borrower, scan the books they take, and scan them again when they come back. Due dates, overdue reminders (sent by you, from your own Messages or Mail app) and each Book's and Borrower's history are included. Loans can be turned on for any Purpose in Settings.
 
-The inventory stays on the phone (see `docs/adr/0001-no-server-data-stays-on-the-phone.md`), and the Export is the only copy that leaves it. The one thing sent anywhere is each ISBN, to look it up (see `docs/adr/0002-isbn-lookup-uses-public-book-databases.md`). Terms such as Collection, Book, Copies and Purpose are defined in `CONTEXT.md`.
+The inventory stays on the phone (see `docs/adr/0001-no-server-data-stays-on-the-phone.md`), and the Export, and a Dataset file if you save one, are the only copies that leave it. The one thing sent anywhere is each ISBN, to look it up (see `docs/adr/0002-isbn-lookup-uses-public-book-databases.md`). Terms such as Collection, Book, Copies and Purpose are defined in `CONTEXT.md`.
 
 ## Trying it on your computer
 
@@ -57,6 +57,7 @@ The two devices find each other through PeerJS's free public server, then send s
 - `src/export-builder.js`: turns Collections into the `.xlsx` workbook.
 - `src/scanner.js`, `src/scan-reading.js`: the camera, the barcode reader and the scanning controls, from scanit, set to read only the EAN-13 barcodes that carry ISBNs.
 - `src/settings-file.js`: saves your Purpose, Fields and Pick lists to a Settings file and reads one back.
+- `src/dataset-file.js`, `src/dataset-screen.js`: the Dataset file, everything (Books, Fields, Pick lists, Borrowers and Loans) in one compact .json file, saved from Settings or the Export screen and loaded (added or replacing) in Settings.
 - `src/loans-screens.js`: the Loans screens: lending, returning, Borrowers and their history.
 - `src/app.js`, `src/settings-screen.js`, `src/tour.js`, `src/app.css`, `src/dom.js`, `src/files.js`: the screens, the tour, and handing files to you.
 - `src/offline.js`, `src/install-prompt.js`, `sw.js`, `app-files.js`: working offline, keeping stored data, and the home-screen prompt.

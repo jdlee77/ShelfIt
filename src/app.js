@@ -19,6 +19,7 @@ import { tourScreen, tourOffer, madeBy } from "./tour.js";
 import { loanScreens } from "./loans-screens.js";
 import { phoneScanner } from "./phone-scanner.js";
 import { createFrame } from "./layout.js";
+import { datasetSection, saveDatasetButton } from "./dataset-screen.js";
 
 const main = document.querySelector("main");
 
@@ -113,7 +114,8 @@ function render(message) {
   const loanScreen = !phoneScreen && record.purpose() && loans.screenFor(location.hash, message);
   const screen = phoneScreen ? phoneScreen
     : tourStep ? tourScreen(Number(tourStep[1] ?? 1), record.collectionWord(), { loans: record.loansOn() })
-    : location.hash === "#settings" ? settingsScreen({ record, save, render, message, phoneSection: phones.settingsSection() })
+    : location.hash === "#settings" ? settingsScreen({ record, save, render, message, phoneSection: phones.settingsSection(),
+      datasetSection: datasetSection({ record: () => record, save, render, replace: replaceRecord }) })
     : location.hash === "#export" ? exportScreen(message)
     : !record.purpose() ? purposeScreen()
     : loanScreen ? loanScreen
@@ -274,6 +276,10 @@ function exportScreen(message) {
       + "Share menu, to send it by email, Teams, Drive and so on. Where Share isn't available, it downloads."),
     messageLine(message),
     collections.length ? form : el("p", { class: "empty" }, `No ${many} to export yet.`),
+    el("h2", {}, "Dataset file"),
+    el("p", { class: "small" }, `To share your ${many} with someone who uses shelfit, or move them to another device, `
+      + "save a dataset file: everything, Borrowers and Loans included, in one small .json file. They load it in Settings."),
+    ...saveDatasetButton({ record: () => record, render }),
   ];
 }
 
@@ -805,6 +811,15 @@ function stopAdding() {
   adding = null;
   loans?.stop();
   scanner?.stop();
+}
+
+/** Use another Inventory record instead of this one (a dataset file replacing everything): true once saved. */
+async function replaceRecord(next) {
+  const before = record;
+  record = next;
+  if (await save()) return true;
+  record = before;
+  return false;
 }
 
 async function save() {

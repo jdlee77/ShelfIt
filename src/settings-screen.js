@@ -7,8 +7,8 @@ import { downloadFile } from "./files.js";
 import { el, messageLine, plural } from "./dom.js";
 import { madeBy } from "./tour.js";
 
-/** ctx: { record, save, render, message, phoneSection } from the app shell. */
-export function settingsScreen({ record, save, render, message, phoneSection = [] }) {
+/** ctx: { record, save, render, message, phoneSection, datasetSection } from the app shell. */
+export function settingsScreen({ record, save, render, message, phoneSection = [], datasetSection = [] }) {
   const fields = record.fields();
 
   /** Apply a change, save it, and redraw (with the refusal reason if the record refused it). */
@@ -127,6 +127,7 @@ export function settingsScreen({ record, save, render, message, phoneSection = [
       "Save your Purpose, Fields, Pick lists and Loans settings to a file, to keep a copy or load them on another phone. "
       + `Loading adds what's missing and never removes anything. ${many}, Books, Borrowers and Loans are not part of it.`),
     el("div", { class: "file-actions" }, saveFile, el("label", { class: "file-button" }, "Load Settings file", loadInput)),
+    ...datasetSection,
     madeBy(),
     versionLine(),
   ];
