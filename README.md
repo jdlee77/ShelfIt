@@ -2,7 +2,7 @@
 
 Book inventory scanner that looks up book info when scanning the ISBN.
 
-By [Jon Lee](https://jon-lee.carrd.co/). A sibling of [scanit](https://github.com/jdlee77/scanit), built for books.
+By [Jon Lee](https://jdlee77.github.io/). A sibling of [scanit](https://github.com/jdlee77/scanit), built for books.
 
 A phone web app for counting books. You choose what it's for (a personal library, a book sale, a classroom set and so on). Then you scan each book's ISBN barcode into a Collection, such as a Box or a Shelf. shelfit looks up the title, author, publisher and year, and counts copies when the same book is scanned again. Export sends everything as one Excel workbook.
 
