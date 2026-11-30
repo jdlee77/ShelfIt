@@ -1,0 +1,22 @@
+[
+  {
+    "isbn": "9781416936473",
+    "title": "Hatchet",
+    "author": "Gary Paulsen"
+  },
+  {
+    "isbn": "9780140449136",
+    "title": "The Odyssey",
+    "author": "Homer"
+  },
+  {
+    "isbn": "9780439023528",
+    "title": "The Hunger Games",
+    "author": "Suzanne Collins"
+  },
+  {
+    "isbn": "9780061120084",
+    "title": "To Kill a Mockingbird",
+    "author": "Harper Lee"
+  }
+]

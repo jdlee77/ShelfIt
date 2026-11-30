@@ -1,0 +1,481 @@
+// Inventory record: every rule about Collections, Books, Copies, Lookup results, the Purpose,
+// Fields and Pick lists lives here. Pure: no page, camera, network or storage access. The caller
+// passes in the time ("now"), and the whole record turns into one plain JSON document for the Store.
+import { toIsbn13 } from "./isbn.js";
+import { PURPOSES, purposeById } from "./purposes.js";
+
+const newId = () => globalThis.crypto.randomUUID();
+const copy = value => structuredClone(value);
+const cleanText = value => String(value ?? "").trim();
+const sameText = (a, b) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
+const alphabetical = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+const DETAILS = ["title", "author", "publisher", "year"];
+const noDetails = () => ({ title: "", author: "", publisher: "", year: "" });
+
+// Outcomes: operations return one of these rather than throwing.
+export const ADDED = "added";
+export const DONE = "done";
+export const REFUSED = "refused";
+export const COPY_ADDED = "copy added"; // scanned a Book already in this Collection: one more Copy
+export const NEW_BOOK = "new book"; // scanned an ISBN not yet in this Collection: nothing saved yet
+
+// Where a Book stands with Lookup. Typed Books without an ISBN have none.
+export const LOOKUP_PENDING = "pending"; // not looked up yet (no signal at the time)
+export const LOOKUP_FOUND = "found";
+export const LOOKUP_NOT_FOUND = "not found";
+
+// Export status of a Collection: see exportStatus().
+export const NOT_EXPORTED = "not exported";
+export const EXPORTED = "exported";
+export const CHANGED_SINCE_EXPORT = "changed since export";
+
+const refused = reason => ({ outcome: REFUSED, reason });
+const done = extra => ({ outcome: DONE, ...extra });
+
+export class InventoryRecord {
+  #collections;
+  #fields; // [{ id, name, picks: [value] }], in Settings order
+  #purpose; // a Purpose id, or undefined until one is chosen
+
+  constructor(doc) {
+    this.#collections = copy(doc?.collections ?? []);
+    this.#fields = copy(doc?.fields ?? []);
+    this.#purpose = doc?.purpose;
+  }
+
+  static fromJSON(doc) {
+    return new InventoryRecord(doc);
+  }
+
+  toJSON() {
+    return { purpose: this.#purpose, collections: copy(this.#collections), fields: copy(this.#fields) };
+  }
+
+  // ---- Purpose -------------------------------------------------------------------
+
+  /** The chosen Purpose's id, or undefined if none has been chosen yet. */
+  purpose() {
+    return this.#purpose;
+  }
+
+  /** What a Collection is called under the current Purpose: { one: "Box", many: "Boxes" }. */
+  collectionWord() {
+    const { one, many } = purposeById(this.#purpose);
+    return { one, many };
+  }
+
+  /**
+   * Choose a Purpose: its starter Fields that are missing are added; nothing is removed.
+   * { outcome: "done", addedFields } or { outcome: "refused", reason }.
+   */
+  setPurpose(id) {
+    if (!PURPOSES.some(p => p.id === id)) return refused("That isn't one of shelfit's Purposes.");
+    this.#purpose = id;
+    let addedFields = 0;
+    for (const name of purposeById(id).fields) {
+      if (this.#fields.some(f => sameText(f.name, name))) continue;
+      this.#fields.push({ id: newId(), name, picks: [] });
+      addedFields++;
+    }
+    if (addedFields) this.#markAllChanged();
+    return done({ addedFields });
+  }
+
+  // ---- Collections ---------------------------------------------------------------
+
+  /** All Collections, in the order they were created. */
+  collections() {
+    return copy(this.#collections);
+  }
+
+  /** One Collection, or undefined. */
+  collection(id) {
+    const collection = this.#findCollection(id);
+    return collection && copy(collection);
+  }
+
+  /** One Book in a Collection, or undefined. */
+  book(collectionId, bookId) {
+    const book = this.#findCollection(collectionId)?.books.find(b => b.id === bookId);
+    return book && copy(book);
+  }
+
+  /** Create a Collection: { outcome: "added", collection } or { outcome: "refused", reason }. */
+  createCollection(name, now) {
+    const clean = cleanText(name);
+    if (!clean) return refused(`Give the ${this.collectionWord().one} a name first.`);
+    const collection = { id: newId(), name: clean, createdAt: now, books: [] };
+    this.#collections.push(collection);
+    return { outcome: ADDED, collection: copy(collection) };
+  }
+
+  renameCollection(collectionId, name) {
+    const collection = this.#collectionOrThrow(collectionId);
+    const clean = cleanText(name);
+    if (!clean) return refused(`A ${this.collectionWord().one} needs a name.`);
+    if (clean !== collection.name) this.#markChanged(collection);
+    collection.name = clean;
+    return done();
+  }
+
+  /** Set a Collection's Notes (any number of lines). Blank Notes are removed. */
+  setCollectionNotes(collectionId, notes) {
+    const collection = this.#collectionOrThrow(collectionId);
+    const clean = cleanText(notes);
+    if (clean !== (collection.notes ?? "")) this.#markChanged(collection);
+    if (clean) collection.notes = clean;
+    else delete collection.notes;
+    return done();
+  }
+
+  /** Delete a Collection and every Book in it. */
+  deleteCollection(collectionId) {
+    this.#collectionOrThrow(collectionId);
+    this.#collections = this.#collections.filter(c => c.id !== collectionId);
+    return done();
+  }
+
+  // ---- Books ---------------------------------------------------------------------
+
+  /**
+   * A scanned (or typed) ISBN for this Collection. If the Book is already here, one Copy is added:
+   * { outcome: "copy added", book, alsoIn }. Otherwise nothing is saved yet and the caller shows the
+   * Book form: { outcome: "new book", isbn, alsoIn }. alsoIn: names of other Collections with it.
+   * Not an ISBN: { outcome: "refused", reason }.
+   */
+  scanIsbn(collectionId, text, now) {
+    const collection = this.#collectionOrThrow(collectionId);
+    const isbn = toIsbn13(text);
+    if (!isbn) return refused("That's not an ISBN.");
+    const alsoIn = this.#otherCollectionsWith(collection, isbn);
+    const book = collection.books.find(b => b.isbn === isbn);
+    if (!book) return { outcome: NEW_BOOK, isbn, alsoIn };
+    book.copies += 1;
+    this.#markChanged(collection);
+    return { outcome: COPY_ADDED, book: copy(book), alsoIn };
+  }
+
+  /**
+   * Add a Book: { outcome: "added", book } or { outcome: "refused", reason }.
+   * isbn: as scanned or typed (optional); details: { title, author, publisher, year }; a Book needs
+   * an ISBN or a Title. lookup: where it stands with Lookup (for a Book with an ISBN; "pending" if
+   * left out). values: { [fieldId]: text }. Each new value joins its Field's Pick list.
+   */
+  addBook(collectionId, { isbn: isbnText, details = {}, values = {}, lookup } = {}, now) {
+    const collection = this.#collectionOrThrow(collectionId);
+    const isbn = cleanText(isbnText) ? toIsbn13(isbnText) : undefined;
+    const clean = this.#cleanDetails(details);
+    const problem = this.#bookProblem(collection, isbnText, isbn, clean);
+    if (problem) return refused(problem);
+    const book = {
+      id: newId(), ...(isbn && { isbn, lookup: lookup ?? LOOKUP_PENDING }), details: clean, copies: 1,
+      firstScannedAt: now, values: this.#cleanValues(values),
+    };
+    this.#growPickLists(book.values);
+    collection.books.push(book);
+    this.#markChanged(collection);
+    return { outcome: ADDED, book: copy(book) };
+  }
+
+  /**
+   * Change a Book's ISBN, details and Field values. It keeps its place, Copies and first-scanned time.
+   * A new ISBN means it hasn't been looked up yet. { outcome: "done", book } or "refused".
+   */
+  editBook(collectionId, bookId, { isbn: isbnText, details = {}, values = {} } = {}) {
+    const collection = this.#collectionOrThrow(collectionId);
+    const book = this.#bookOrThrow(collection, bookId);
+    const isbn = cleanText(isbnText) ? toIsbn13(isbnText) : undefined;
+    const clean = this.#cleanDetails(details);
+    const problem = this.#bookProblem(collection, isbnText, isbn, clean, book);
+    if (problem) return refused(problem);
+    const newValues = this.#cleanValues(values);
+    const before = JSON.stringify([book.isbn, book.details, this.#cleanValues(book.values ?? {})]);
+    if (isbn !== book.isbn) {
+      if (isbn) book.lookup = LOOKUP_PENDING;
+      else delete book.lookup;
+    }
+    if (isbn) book.isbn = isbn;
+    else delete book.isbn;
+    book.details = clean;
+    book.values = newValues;
+    this.#growPickLists(newValues);
+    if (JSON.stringify([book.isbn, book.details, newValues]) !== before) this.#markChanged(collection);
+    return done({ book: copy(book) });
+  }
+
+  /** Set how many Copies of a Book were counted (at least 1; delete the Book to remove it). */
+  setCopies(collectionId, bookId, copies) {
+    const collection = this.#collectionOrThrow(collectionId);
+    const book = this.#bookOrThrow(collection, bookId);
+    if (!Number.isInteger(copies) || copies < 1) return refused("A Book has at least 1 copy. To remove it, delete it.");
+    if (copies !== book.copies) this.#markChanged(collection);
+    book.copies = copies;
+    return done({ book: copy(book) });
+  }
+
+  deleteBook(collectionId, bookId) {
+    const collection = this.#collectionOrThrow(collectionId);
+    this.#bookOrThrow(collection, bookId);
+    collection.books = collection.books.filter(b => b.id !== bookId);
+    this.#markChanged(collection);
+    return done();
+  }
+
+  /** Field values a new Book in this Collection starts with: the previous Book's. */
+  startingValues(collectionId) {
+    const last = this.#findCollection(collectionId)?.books.at(-1);
+    return this.#cleanValues(last?.values ?? {});
+  }
+
+  // ---- Lookup --------------------------------------------------------------------
+
+  /** Books waiting to be looked up, across all Collections: [{ collectionId, bookId, isbn }]. */
+  booksAwaitingLookup() {
+    return this.#collections.flatMap(c => c.books
+      .filter(b => b.lookup === LOOKUP_PENDING)
+      .map(b => ({ collectionId: c.id, bookId: b.id, isbn: b.isbn })));
+  }
+
+  /**
+   * Record what Lookup found for a Book: { outcome: "found", details } fills in only the details
+   * still blank (never overwriting what was typed); { outcome: "not found" } marks it so.
+   * Anything else (unreachable) leaves it waiting. Ignored if the Book is gone or its ISBN changed.
+   */
+  applyLookup(collectionId, bookId, isbn, result) {
+    const collection = this.#findCollection(collectionId);
+    const book = collection?.books.find(b => b.id === bookId);
+    if (!book || book.isbn !== isbn) return done({ changed: false });
+    if (result?.outcome === LOOKUP_FOUND) {
+      const found = this.#cleanDetails(result.details ?? {});
+      let changed = false;
+      for (const key of DETAILS) {
+        if (!book.details[key] && found[key]) { book.details[key] = found[key]; changed = true; }
+      }
+      book.lookup = LOOKUP_FOUND;
+      if (changed) this.#markChanged(collection);
+      return done({ changed: true });
+    }
+    if (result?.outcome === LOOKUP_NOT_FOUND) {
+      book.lookup = LOOKUP_NOT_FOUND;
+      return done({ changed: true });
+    }
+    return done({ changed: false });
+  }
+
+  // ---- Export status ---------------------------------------------------------------
+
+  /**
+   * A Collection's Export status: { status, exportedAt }. status is "not exported" (never in an
+   * Export), "exported" (unchanged since its last Export, at exportedAt) or "changed since export"
+   * (its Books, Copies, Notes or name changed after that Export, or the Fields changed, which
+   * changes every Collection sheet's columns).
+   */
+  exportStatus(collectionId) {
+    const collection = this.#collectionOrThrow(collectionId);
+    if (!collection.exportedAt) return { status: NOT_EXPORTED };
+    return { status: collection.changedSinceExport ? CHANGED_SINCE_EXPORT : EXPORTED, exportedAt: collection.exportedAt };
+  }
+
+  /** How many Collections still need sending: not exported yet, or changed since their last Export. */
+  collectionsNeedingExport() {
+    return this.#collections.filter(c => this.exportStatus(c.id).status !== EXPORTED).length;
+  }
+
+  /** Mark these Collections as exported now: they were just included in an Export. */
+  markExported(collectionIds, now) {
+    for (const id of collectionIds) {
+      const collection = this.#collectionOrThrow(id);
+      collection.exportedAt = now;
+      delete collection.changedSinceExport;
+    }
+    return done();
+  }
+
+  // ---- Fields and Pick lists -------------------------------------------------------
+
+  /** The Fields in Settings order, each with its Pick list in alphabetical order. */
+  fields() {
+    return this.#fields.map(f => ({ ...copy(f), picks: [...f.picks].sort(alphabetical) }));
+  }
+
+  /** A Field's Pick list values to offer: those containing what's typed (any case), not one already chosen. */
+  matchingPicks(fieldId, typed) {
+    const text = cleanText(typed).toLocaleLowerCase();
+    return this.fields().find(f => f.id === fieldId).picks
+      .filter(p => p.toLocaleLowerCase().includes(text) && !sameText(p, text));
+  }
+
+  addField(name) {
+    const clean = cleanText(name);
+    const problem = this.#fieldNameProblem(clean);
+    if (problem) return refused(problem);
+    const field = { id: newId(), name: clean, picks: [] };
+    this.#fields.push(field);
+    this.#markAllChanged();
+    return { outcome: ADDED, field: copy(field) };
+  }
+
+  renameField(fieldId, name) {
+    const field = this.#findField(fieldId);
+    const clean = cleanText(name);
+    const problem = this.#fieldNameProblem(clean, field);
+    if (problem) return refused(problem);
+    if (clean !== field.name) this.#markAllChanged();
+    field.name = clean;
+    return done();
+  }
+
+  /** Move a Field to a new position in Settings order (0 is first). */
+  moveField(fieldId, toIndex) {
+    const field = this.#findField(fieldId);
+    const from = this.#fields.indexOf(field);
+    this.#fields.splice(from, 1);
+    const to = Math.max(0, Math.min(toIndex, this.#fields.length));
+    this.#fields.splice(to, 0, field);
+    if (to !== from) this.#markAllChanged();
+    return done();
+  }
+
+  /** Remove a Field. Its values go from every Book too, so they no longer appear in Exports. */
+  removeField(fieldId) {
+    this.#fields = this.#fields.filter(f => f.id !== fieldId);
+    for (const collection of this.#collections) for (const book of collection.books) delete book.values?.[fieldId];
+    this.#markAllChanged();
+    return done();
+  }
+
+  /** Rename a Pick list value. Books already saved keep the old value. */
+  renamePick(fieldId, value, newValue) {
+    const field = this.#findField(fieldId);
+    const clean = cleanText(newValue);
+    if (!clean) return refused("A Pick list value can't be blank.");
+    const others = field.picks.filter(p => p !== value);
+    field.picks = others.some(p => sameText(p, clean)) ? others : [...others, clean];
+    return done();
+  }
+
+  /** Remove a Pick list value. Books already saved keep it. */
+  removePick(fieldId, value) {
+    const field = this.#findField(fieldId);
+    field.picks = field.picks.filter(p => p !== value);
+    return done();
+  }
+
+  // ---- Settings --------------------------------------------------------------------
+
+  /** The Settings: the Purpose, and the Fields with their Pick lists by name. Never any Collections. */
+  settings() {
+    return { purpose: this.#purpose, fields: this.fields().map(({ name, picks }) => ({ name, picks })) };
+  }
+
+  /**
+   * Merge loaded Settings into these: the Purpose (if the file has one) is chosen; Fields are
+   * matched by name; missing Fields and Pick list values are added; nothing is removed, and
+   * Collections are never touched.
+   * { outcome: "done", added: { fields, values } } or { outcome: "refused", reason }.
+   */
+  mergeSettings(settings) {
+    const incoming = settings?.fields;
+    const valid = Array.isArray(incoming) && incoming.every(f =>
+      typeof f?.name === "string" && (f.picks === undefined || (Array.isArray(f.picks) && f.picks.every(p => typeof p === "string"))))
+      && (settings.purpose === undefined || PURPOSES.some(p => p.id === settings.purpose));
+    if (!valid) return refused("That isn't a shelfit Settings file.");
+    const added = { fields: 0, values: 0 };
+    if (settings.purpose) added.fields += this.setPurpose(settings.purpose).addedFields;
+    for (const { name, picks = [] } of incoming) {
+      const clean = cleanText(name);
+      if (!clean) continue;
+      let field = this.#fields.find(f => sameText(f.name, clean));
+      if (!field) {
+        field = { id: newId(), name: clean, picks: [] };
+        this.#fields.push(field);
+        this.#markAllChanged();
+        added.fields++;
+      }
+      for (const value of picks) if (this.#addPick(field, value)) added.values++;
+    }
+    return done({ added });
+  }
+
+  // ---- Inside ----------------------------------------------------------------------
+
+  #findCollection(id) {
+    return this.#collections.find(c => c.id === id);
+  }
+
+  #collectionOrThrow(id) {
+    const collection = this.#findCollection(id);
+    if (!collection) throw new Error(`No Collection with id ${id}`);
+    return collection;
+  }
+
+  #bookOrThrow(collection, id) {
+    const book = collection.books.find(b => b.id === id);
+    if (!book) throw new Error(`No Book with id ${id} in Collection ${collection.id}`);
+    return book;
+  }
+
+  #otherCollectionsWith(collection, isbn) {
+    return this.#collections.filter(c => c !== collection && c.books.some(b => b.isbn === isbn)).map(c => c.name);
+  }
+
+  /** Why this Book can't be saved in this Collection as it stands, or null. except: the Book being edited. */
+  #bookProblem(collection, isbnText, isbn, details, except) {
+    if (cleanText(isbnText) && !isbn) return "That's not an ISBN. Check the number, or leave it blank and type the Title.";
+    if (!isbn && !details.title) return "A Book needs an ISBN or a Title.";
+    if (isbn && collection.books.some(b => b !== except && b.isbn === isbn)) {
+      return `That ISBN is already in this ${this.collectionWord().one}. Scan it again to add a copy.`;
+    }
+    return null;
+  }
+
+  /** Note that a Collection changed since its Export (if it has one): its next Export would look different. */
+  #markChanged(collection) {
+    if (collection.exportedAt) collection.changedSinceExport = true;
+  }
+
+  /** A change to the Fields alters every Collection sheet's columns, so every Collection has changed. */
+  #markAllChanged() {
+    for (const collection of this.#collections) this.#markChanged(collection);
+  }
+
+  #findField(id) {
+    const field = this.#fields.find(f => f.id === id);
+    if (!field) throw new Error(`No Field with id ${id}`);
+    return field;
+  }
+
+  #fieldNameProblem(name, except) {
+    if (!name) return "Give the Field a name first.";
+    if (this.#fields.some(f => f !== except && sameText(f.name, name))) return `There's already a Field called ${name}.`;
+    return null;
+  }
+
+  #cleanDetails(details) {
+    const clean = noDetails();
+    for (const key of DETAILS) clean[key] = cleanText(details[key]);
+    return clean;
+  }
+
+  /** Keep only non-blank values for Fields that exist, trimmed. */
+  #cleanValues(values) {
+    const clean = {};
+    for (const field of this.#fields) {
+      const value = cleanText(values[field.id]);
+      if (value) clean[field.id] = value;
+    }
+    return clean;
+  }
+
+  #growPickLists(values) {
+    for (const field of this.#fields) if (values[field.id]) this.#addPick(field, values[field.id]);
+  }
+
+  /** Add a value to a Field's Pick list unless it's already there (ignoring case). True if added. */
+  #addPick(field, value) {
+    const clean = cleanText(value);
+    if (!clean || field.picks.some(p => sameText(p, clean))) return false;
+    field.picks.push(clean);
+    return true;
+  }
+}
