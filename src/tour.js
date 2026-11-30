@@ -29,7 +29,7 @@ export function tourSteps({ one, many }, { loans = false } = {}) {
       intro: `Your Purpose (a book sale, a library, a classroom...) sets the word shelfit uses, now ${one}, and adds a few `
         + "starter Fields. Fields are the extra details you record for every Book, such as Condition or Price.",
       points: [
-        "Change the Purpose any time in Settings (top right). It never removes anything.",
+        "Change the Purpose any time in Settings (top right on a phone; in the sidebar on a computer). It never removes anything.",
         "Add a Field: type a name under New Field, then tap Add Field. Use ↑ and ↓ to set the order.",
         "Rename or remove a Field any time. Removing one also removes its values from saved Books.",
       ],

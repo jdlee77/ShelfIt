@@ -44,7 +44,7 @@ A phone can be the scanner for a computer running shelfit. On the computer, choo
 
 The two devices find each other through PeerJS's free public server, then send scans directly to each other, encrypted (see the Phone scanner decision record in `docs/adr/`). Both need internet to link; the same Wi-Fi works best.
 
-`src/phone-link.js` (the link) and `src/phone-scanner.js` (its screens) are **identical in [scanit](https://github.com/jdlee77/scanit) and [shelfit](https://github.com/jdlee77/shelfit)**, as is `tests/unit/phone-link.test.js`. Change them in one repo and copy them to the other. PeerJS 1.5.5 and qrcode-generator 2.0.4 are copied into `vendor/`.
+`src/phone-link.js` (the link), `src/phone-scanner.js` (its screens) and `src/layout.js` (the band on a phone and the sidebar on a computer, around every screen) are **identical in [scanit](https://github.com/jdlee77/scanit) and [shelfit](https://github.com/jdlee77/shelfit)**, as is `tests/unit/phone-link.test.js`. Change them in one repo and copy them to the other. PeerJS 1.5.5 and qrcode-generator 2.0.4 are copied into `vendor/`.
 
 ## How it's put together
 
