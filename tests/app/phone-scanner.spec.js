@@ -4,6 +4,7 @@ import { test, expect, devices } from "@playwright/test";
 import { FAKE_CAMERA_ARGS, book, barcodePicture, fakeBookDatabases, start, createCollection, titleBox, listedTitles } from "./helpers.js";
 
 const hatchet = book("Hatchet");
+const odyssey = book("The Odyssey");
 test.use({ launchOptions: { args: FAKE_CAMERA_ARGS } });
 const { viewport, userAgent } = devices["Desktop Chrome"];
 
@@ -65,6 +66,46 @@ test.describe("on a computer", () => {
     await page.getByRole("button", { name: "Back to Box" }).click();
     await expect(listedTitles(page)).toHaveText(["Hatchet"]);
     await expect(page.locator(".books .copies")).toHaveText(["× 2"]);
+  });
+
+  test("the phone fills in and saves each new Book, and starts scanning, without touching the computer", async ({ page, context }) => {
+    const phone = await computerAndPhone(page, context);
+    // The computer opens Box 1. The phone is offered its Scan button, so scanning starts from the phone.
+    await page.getByRole("link", { name: "All Boxes" }).click();
+    await page.locator(".kits a").filter({ hasText: "Box 1" }).click();
+    const phoneForm = phone.getByRole("form", { name: "The computer's form" });
+    await expect(phoneForm.getByRole("heading", { name: "Box 1" })).toBeVisible();
+    await phoneForm.getByRole("button", { name: "Scan" }).click();
+    await expect(page.getByRole("region", { name: "Phone scanner" })).toContainText("Scanning with your phone");
+    await expect(phone.locator(".phone-bar")).toHaveText("Linked to computer · scanning into Box 1");
+
+    // A scan opens the New Book form on both; the phone sees the looked-up title and fills in a Field.
+    await photo(phone, hatchet.isbn);
+    await expect(phoneForm.getByRole("heading", { name: "New Book" })).toBeVisible();
+    await expect(phone.getByRole("region", { name: "Camera" })).toHaveCount(0);
+    await expect(phoneForm.getByRole("textbox", { name: "Title", exact: true })).toHaveValue("Hatchet");
+    await phoneForm.getByRole("textbox", { name: "Condition" }).fill("Good");
+    await phoneForm.getByRole("button", { name: "Save & scan next" }).click();
+    await expect(phone.locator(".sent")).toHaveText("Saved ✓");
+    await expect(phone.locator(".phone-bar")).toHaveText("Linked to computer · scanning into Box 1");
+    await expect(page.getByRole("region", { name: "Phone scanner" })).toContainText(`Last scan: ${hatchet.isbn}`);
+
+    // The next Book starts with the last one's Fields; the Pick list remembered "Good" and offers it on
+    // the phone as it is typed.
+    await photo(phone, odyssey.isbn);
+    await expect(phoneForm.getByRole("textbox", { name: "Title", exact: true })).toHaveValue("The Odyssey");
+    await expect(phoneForm.getByRole("textbox", { name: "Condition" })).toHaveValue("Good");
+    await phoneForm.getByRole("textbox", { name: "Condition" }).fill("go");
+    await phoneForm.getByRole("group", { name: "Condition choices" }).getByRole("button", { name: "Good" }).click();
+    await expect(phoneForm.getByRole("textbox", { name: "Condition" })).toHaveValue("Good");
+    await phoneForm.getByRole("textbox", { name: "Title", exact: true }).fill("The Odyssey (Fagles)");
+    await phoneForm.getByRole("button", { name: "Save", exact: true }).click();
+
+    // Save (not "& scan next") goes back to the Box on the computer; the phone offers Scan again.
+    await expect(phoneForm.getByRole("heading", { name: "Box 1" })).toBeVisible();
+    await expect(listedTitles(page)).toHaveText(["Hatchet", "The Odyssey (Fagles)"]);
+    await page.locator(".books a").first().click();
+    await expect(page.getByRole("textbox", { name: "Condition" })).toHaveValue("Good");
   });
 
   test("unlinking from the computer tells the phone, and the computer goes back to its own camera", async ({ page, context }) => {

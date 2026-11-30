@@ -69,6 +69,7 @@ async function start() {
   loans = loanScreens({
     record: () => record, save, render, scanner, lookUpMissing, askBeforeDeleting, formatDate,
     useMyPhoneButton: () => phones.useMyPhoneButton(),
+    formArea: (...children) => phones.formArea(...children),
     leaveWith(notice, hash) {
       nextNotice = notice;
       if (location.hash === hash) { render(notice && { notice }); nextNotice = null; } else location.hash = hash;
@@ -287,12 +288,13 @@ function collectionScreen(collection, message) {
     el("nav", { class: "top split" },
       el("a", { href: "#", class: "back" }, `All ${many}`),
       el("a", { href: `${collectionLink(collection)}/details` }, `Edit ${one}`)),
-    el("h1", {}, collection.name),
-    el("p", { class: "meta" }, `Created ${formatDate(collection.createdAt)} · ${bookCount(collection)}`),
-    collection.notes ? el("p", { class: "kit-notes" }, collection.notes) : "",
-    messageLine(message),
-    scanButton,
-    typeButton,
+    phones.formArea(
+      el("h1", {}, collection.name),
+      el("p", { class: "meta" }, `Created ${formatDate(collection.createdAt)} · ${bookCount(collection)}`),
+      collection.notes ? el("p", { class: "kit-notes" }, collection.notes) : "",
+      messageLine(message),
+      scanButton,
+      typeButton),
     lookUpButton || "",
     books,
   ];
@@ -328,14 +330,14 @@ function notIsbnScreen(collection, text) {
   again.addEventListener("click", () => resumeScanning());
   const type = el("button", { type: "button", class: "secondary" }, "Type the title");
   type.addEventListener("click", () => { scanner.stop(); startTyping(collection.id); });
-  return [
+  return [phones.formArea(
     el("p", { class: "meta" }, `${one}: ${collection.name}`),
     el("h1", {}, "That's not an ISBN"),
     el("p", { role: "alert", class: "error" }, `The code read was ${text}.`),
     el("p", {}, "A book's ISBN barcode starts with 978 or 979 and is usually on the back cover. "
       + "Price stickers and library labels aren't ISBNs. A book with no ISBN can be typed in."),
     el("div", { class: "buttons stack-form" }, again, type),
-  ];
+  )];
 }
 
 function bookFormScreen(collection, pending, message) {
@@ -371,13 +373,13 @@ function bookFormScreen(collection, pending, message) {
   saveOnly.addEventListener("click", () => saveBook(false));
   leave.addEventListener("click", () => mode.onLeave());
 
-  return [
+  return [phones.formArea(
     el("p", { class: "meta" }, `${one}: ${collection.name}`),
     el("h1", {}, "New Book"),
     pending.alsoIn?.length ? el("p", { class: "note" }, `Also in ${listOf(pending.alsoIn)}.`) : "",
     messageLine(message),
     form.element,
-  ];
+  )];
 }
 
 /** After a Book is saved: go on to the next one, or back to the Collection. */
@@ -612,6 +614,7 @@ function fieldInput(field, value) {
   const input = el("input", { id, autocomplete: "off", enterkeyhint: "next" });
   input.value = value;
   const choices = el("div", { class: "choices", role: "group", "aria-label": `${field.name} choices` });
+  choices.dataset.picks = JSON.stringify(record.matchingPicks(field.id, "")); // the whole Pick list, for a Phone scanner
   function showChoices() {
     choices.replaceChildren(...record.matchingPicks(field.id, input.value).map(pick => {
       const button = el("button", { type: "button", class: "choice" }, pick);
