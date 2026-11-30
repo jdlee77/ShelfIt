@@ -7,8 +7,8 @@ import { downloadFile } from "./files.js";
 import { el, messageLine, plural } from "./dom.js";
 import { madeBy } from "./tour.js";
 
-/** ctx: { record, save, render, message } from the app shell. */
-export function settingsScreen({ record, save, render, message }) {
+/** ctx: { record, save, render, message, phoneSection } from the app shell. */
+export function settingsScreen({ record, save, render, message, phoneSection = [] }) {
   const fields = record.fields();
 
   /** Apply a change, save it, and redraw (with the refusal reason if the record refused it). */
@@ -121,6 +121,7 @@ export function settingsScreen({ record, save, render, message }) {
       + `so exported ${many} will show "Changed since export".`),
     fieldList,
     addForm,
+    ...phoneSection,
     el("h2", {}, "Settings file"),
     el("p", { class: "small" },
       "Save your Purpose, Fields, Pick lists and Loans settings to a file, to keep a copy or load them on another phone. "

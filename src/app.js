@@ -17,6 +17,7 @@ import { startOffline, keepStoredData, UPDATING } from "./offline.js";
 import { homeScreenPrompt } from "./install-prompt.js";
 import { tourScreen, tourOffer, madeBy } from "./tour.js";
 import { loanScreens } from "./loans-screens.js";
+import { phoneScanner } from "./phone-scanner.js";
 
 const main = document.querySelector("main");
 
@@ -24,6 +25,7 @@ let store;
 let record;
 let scanner;
 let loans; // the Loans screens (see loans-screens.js)
+let phones; // the Phone scanner (see phone-scanner.js)
 // While adding Books to a Collection: { collectionId, by: "scan" | "typing", pending, copyNotice }.
 // pending: what the Book form or the "not an ISBN" screen shows: { isbn, at, alsoIn } for a new
 // ISBN read, { notIsbn: text } for a code that isn't an ISBN, { typed: true } when typing; null
@@ -56,9 +58,17 @@ async function start() {
     console.error(error);
     return;
   }
-  scanner = createScanner({ onRead });
+  const camera = createScanner({ onRead });
+  phones = phoneScanner({
+    app: "shelfit", scanner: camera, deliver: handleRead, render,
+    target: scanTarget,
+    notReady: () => `Open a ${record.collectionWord().one} on the computer and tap Scan${record.loansOn() ? ", or open Lend or Return" : ""}.`,
+    backLink: () => el("a", { href: "#", class: "back" }, `All ${record.collectionWord().many}`),
+  });
+  scanner = phones.scanner; // the camera, or a linked phone standing in for it
   loans = loanScreens({
     record: () => record, save, render, scanner, lookUpMissing, askBeforeDeleting, formatDate,
+    useMyPhoneButton: () => phones.useMyPhoneButton(),
     leaveWith(notice, hash) {
       nextNotice = notice;
       if (location.hash === hash) { render(notice && { notice }); nextNotice = null; } else location.hash = hash;
@@ -70,6 +80,7 @@ async function start() {
     nextNotice = null;
   });
   document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && location.hash.startsWith("#phone/")) { render(); scanner.scan(); return; }
     if (!document.hidden) return lookUpMissing();
     // Don't leave the camera running when the phone switches to another app.
     if (adding?.by !== "scan") return;
@@ -92,9 +103,11 @@ function render(message) {
   const collection = collectionId && record.collection(decodeURIComponent(collectionId));
   const book = collection && page === "book" && record.book(collection.id, decodeURIComponent(bookId ?? ""));
   const tourStep = location.hash.match(/^#help(?:\/(\d+))?$/);
-  const loanScreen = record.purpose() && loans.screenFor(location.hash, message);
-  const screen = tourStep ? tourScreen(Number(tourStep[1] ?? 1), record.collectionWord(), { loans: record.loansOn() })
-    : location.hash === "#settings" ? settingsScreen({ record, save, render, message })
+  const phoneScreen = phones.screenFor(location.hash, message);
+  const loanScreen = !phoneScreen && record.purpose() && loans.screenFor(location.hash, message);
+  const screen = phoneScreen ? phoneScreen
+    : tourStep ? tourScreen(Number(tourStep[1] ?? 1), record.collectionWord(), { loans: record.loansOn() })
+    : location.hash === "#settings" ? settingsScreen({ record, save, render, message, phoneSection: phones.settingsSection() })
     : location.hash === "#export" ? exportScreen(message)
     : !record.purpose() ? purposeScreen()
     : loanScreen ? loanScreen
@@ -104,9 +117,10 @@ function render(message) {
     : adding?.collectionId !== collection.id ? collectionScreen(collection, message)
     : adding.pending?.notIsbn !== undefined ? notIsbnScreen(collection, adding.pending.notIsbn)
     : adding.pending ? bookFormScreen(collection, adding.pending, message)
-    : scanScreen(collection);
+    : scanScreen(collection, message);
   main.replaceChildren(...screen);
   main.querySelector("[autofocus]")?.focus();
+  phones.afterRender();
 }
 
 /** First open: what shelfit is for. Sets the words it uses and a few starter Fields. */
@@ -171,7 +185,7 @@ function collectionListScreen(message) {
     : exportButton;
 
   return [
-    el("nav", { class: "top" }, el("a", { href: "#help" }, "Help"), el("a", { href: "#settings" }, "Settings")),
+    el("nav", { class: "top" }, phones.topBarLink(), el("a", { href: "#help" }, "Help"), el("a", { href: "#settings" }, "Settings")),
     el("h1", {}, many), messageLine(message), tourOffer(), homeScreenPrompt({ count: collections.length, word: record.collectionWord() }),
     reminder || "", record.loansOn() ? loans.mainScreenLine() : "", form, list, bottom, madeBy(),
   ];
@@ -284,7 +298,7 @@ function collectionScreen(collection, message) {
   ];
 }
 
-function scanScreen(collection) {
+function scanScreen(collection, message) {
   const { one } = record.collectionWord();
   const back = el("button", { type: "button", class: "secondary" }, `Back to ${one}`);
   back.addEventListener("click", () => { stopAdding(); render(); });
@@ -299,8 +313,10 @@ function scanScreen(collection) {
   return [
     el("p", { class: "meta" }, `${one}: ${collection.name}`),
     el("h1", {}, "Scan Books"),
+    messageLine(message),
     noticeLine,
     scanner.element,
+    phones.useMyPhoneButton(),
     back,
   ];
 }
@@ -610,8 +626,17 @@ function fieldInput(field, value) {
 
 // ---- Actions -------------------------------------------------------------------
 
-/** A code read by the camera: one more Copy, a new Book to fill in, or not an ISBN at all. */
+/** A code read by this device's camera: for a linked computer (when this is its Phone scanner), or for this app. */
 async function onRead(read) {
+  if (await phones.onRead(read)) return;
+  await handleRead(read);
+}
+
+/**
+ * A code read by the camera, or sent by a linked Phone scanner: lent or returned at the Loans desk,
+ * or one more Copy, a new Book to fill in, or not an ISBN at all.
+ */
+async function handleRead(read) {
   if (await loans.onRead(read)) return; // lending or returning
   if (!adding) return; // scanning was stopped while this code was being read
   const collectionId = adding.collectionId;
@@ -715,7 +740,15 @@ function resumeScanning() {
 /** Whether reloading into a new version now would lose nothing: on the list, nothing typed, no camera. */
 function isSafeToSwitch() {
   const onList = location.hash === "" || location.hash === "#";
-  return onList && !adding && !document.querySelector("#collection-name")?.value;
+  return onList && !adding && !document.querySelector("#collection-name")?.value && !phones?.isLinked();
+}
+
+/** Where a scan would go now, for a linked Phone scanner ("scanning into Box 1"), or null if nowhere. */
+function scanTarget() {
+  const desk = loans.deskTarget();
+  if (desk) return desk;
+  if (adding?.by !== "scan" || adding.pending) return null;
+  return `scanning into ${record.collection(adding.collectionId)?.name ?? ""}`;
 }
 
 function stopAdding() {
