@@ -209,3 +209,29 @@ a.small-button { min-height: 2.4rem; padding: 0.35rem 0.8rem; font-size: 0.9rem;
 .lookup-line:empty { display: none; }
 .lookup-line { margin: 0.2rem 0 0; }
 #purpose { margin-bottom: 0.4rem; }
+
+/* Loans */
+.main-buttons { display: grid; grid-template-columns: 1fr 2fr; gap: 0.5rem; margin-top: 1.2rem; }
+.main-buttons .export { margin-top: 0; }
+.desk-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin: 0.75rem 0; }
+.loans { display: grid; gap: 0.5rem; }
+.loans .loan {
+  display: grid; gap: 0.2rem; padding: 0.75rem 0.9rem;
+  background: var(--card); border: 1px solid var(--line); border-radius: 0.6rem;
+}
+.loan .title { font-weight: 600; overflow-wrap: anywhere; }
+.loan .who { color: var(--muted); font-size: 0.95rem; overflow-wrap: anywhere; }
+.loan .status { flex-basis: auto; }
+.loan .actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.3rem; }
+.due-date { display: flex; align-items: center; gap: 0.5rem; font-weight: 400; margin: 0.2rem 0 0; }
+.due-date input { flex: 0 1 auto; padding: 0.4rem 0.6rem; }
+.history { display: grid; gap: 0.3rem; }
+.history li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0; border-bottom: 1px solid var(--line); }
+.history .status { flex-basis: auto; }
+.switch { display: flex; align-items: center; gap: 0.6rem; font-weight: 600; margin: 0.4rem 0 0.8rem; }
+.switch input { width: 1.4rem; height: 1.4rem; accent-color: var(--accent); flex: none; }
+#loan-days { max-width: 8rem; }
+.lend-copy { margin: 0.5rem 0 1rem; }
+.copies-line { margin: 0.2rem 0 0.5rem; }
+h3 { font-size: 1rem; margin: 1rem 0 0.3rem; }
+a.purpose-choice { text-decoration: none; border-radius: 0.5rem; }

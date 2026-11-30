@@ -12,8 +12,8 @@ const SEEN_KEY = "shelfit.tourOffered";
  * step: a title, a sentence or two, a few short points, and optionally a button that opens the
  * screen being described ({ label, href }).
  */
-export function tourSteps({ one, many }) {
-  return [
+export function tourSteps({ one, many }, { loans = false } = {}) {
+  const steps = [
     {
       title: "Welcome to shelfit",
       intro: "shelfit counts books by scanning the ISBN barcode on each one. It looks up the title and author for you, "
@@ -105,6 +105,17 @@ export function tourSteps({ one, many }) {
         `Each ${one} shows Not exported yet, Exported or Changed since export, and a reminder counts the ones still to send.`,
       ],
     },
+    loans && {
+      title: "Lend books",
+      intro: "Loans records who has which copy, and when it's due back.",
+      points: [
+        "Tap Loans on the main screen, then Lend. Choose someone (or add them), then scan each book they're taking.",
+        "To take books back, tap Return and scan each one. You can also return a book from the Loans list.",
+        "Each Loan is due back after the loan period (set in Settings). Overdue ones are listed first, "
+          + "and if you've saved a phone number or email, Send a reminder opens a ready-made message.",
+        "A Book's screen shows how many copies are in and out, and who had it before.",
+      ],
+    },
     {
       title: "Use it anywhere",
       intro: "After your first visit, shelfit opens, scans and exports with no signal.",
@@ -116,6 +127,7 @@ export function tourSteps({ one, many }) {
       ],
     },
   ];
+  return steps.filter(Boolean);
 }
 
 /** "shelfit by Jon Lee", linking to Jon's contact page. */
@@ -127,9 +139,9 @@ export function madeBy() {
 const tourLink = n => `#help/${n}`;
 
 /** Step n (1 to the number of steps) of the tour, worded for what a Collection is called. */
-export function tourScreen(n, word) {
+export function tourScreen(n, word, options) {
   rememberOffered(); // opening the tour answers the offer on the main screen
-  const steps = tourSteps(word);
+  const steps = tourSteps(word, options);
   const total = steps.length;
   const step = steps[Math.min(Math.max(n, 1), total) - 1];
   const number = steps.indexOf(step) + 1;

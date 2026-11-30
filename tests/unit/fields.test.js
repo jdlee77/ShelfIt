@@ -127,7 +127,7 @@ test("Settings hold the Purpose, and the Fields and Pick lists by name, and no C
   const { record, ids: [make] } = withFields("Make", "Model");
   const { collection: kit } = record.createCollection("K", T(0));
   record.addBook(kit.id, { details: { title: "SN-1" }, values: { [make]: "Motorola" } }, T(1));
-  assert.deepEqual(record.settings(), { purpose: undefined, fields: [{ name: "Make", picks: ["Motorola"] }, { name: "Model", picks: [] }] });
+  assert.deepEqual(record.settings(), { purpose: undefined, fields: [{ name: "Make", picks: ["Motorola"] }, { name: "Model", picks: [] }], loanDays: 14 });
 });
 
 test("merging Settings matches Fields by name and only adds", () => {
@@ -145,7 +145,7 @@ test("merging Settings matches Fields by name and only adds", () => {
     { name: "Make", picks: ["Harris", "Motorola"] },
     { name: "Condition", picks: [] },
     { name: "Model", picks: ["APX 6000"] },
-  ] });
+  ], loanDays: 14 });
   assert.equal(record.collections().length, 1, "Collections are untouched");
   assert.equal(record.collection(kit.id).books.length, 1);
 });

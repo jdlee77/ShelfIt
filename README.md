@@ -6,6 +6,8 @@ By [Jon Lee](https://jon-lee.carrd.co/). A sibling of [scanit](https://github.co
 
 A phone web app for counting books. You choose what it's for (a personal library, a book sale, a classroom set and so on). Then you scan each book's ISBN barcode into a Collection, such as a Box or a Shelf. shelfit looks up the title, author, publisher and year, and counts copies when the same book is scanned again. Export sends everything as one Excel workbook.
 
+For libraries and classrooms, **Loans** records who has which copy: choose a Borrower, scan the books they take, and scan them again when they come back. Due dates, overdue reminders (sent by you, from your own Messages or Mail app) and each Book's and Borrower's history are included. Loans can be turned on for any Purpose in Settings.
+
 The inventory stays on the phone (see `docs/adr/0001-no-server-data-stays-on-the-phone.md`), and the Export is the only copy that leaves it. The one thing sent anywhere is each ISBN, to look it up (see `docs/adr/0002-isbn-lookup-uses-public-book-databases.md`). Terms such as Collection, Book, Copies and Purpose are defined in `CONTEXT.md`.
 
 ## Trying it on your computer
@@ -39,7 +41,7 @@ To redraw the icons, change `icons/make-icons.py` and run it. It needs Python wi
 ## How it's put together
 
 - `index.html`: the page.
-- `src/inventory-record.js`: every rule about Collections, Books, Copies, Lookup results, the Purpose, Fields and Pick lists. It never touches the screen, the network or storage, so it's easy to test.
+- `src/inventory-record.js`: every rule about Collections, Books, Copies, Lookup results, the Purpose, Fields, Pick lists, Borrowers and Loans. It never touches the screen, the network or storage, so it's easy to test.
 - `src/isbn.js`: tells a real ISBN from any other number, and turns 10-digit ISBNs into 13-digit ones.
 - `src/purposes.js`: the Purposes, with the word each uses for a Collection and its starter Fields.
 - `src/lookup.js`: asks Open Library, then Google Books, for a Book's details by ISBN.
@@ -47,6 +49,7 @@ To redraw the icons, change `icons/make-icons.py` and run it. It needs Python wi
 - `src/export-builder.js`: turns Collections into the `.xlsx` workbook.
 - `src/scanner.js`, `src/scan-reading.js`: the camera, the barcode reader and the scanning controls, from scanit, set to read only the EAN-13 barcodes that carry ISBNs.
 - `src/settings-file.js`: saves your Purpose, Fields and Pick lists to a Settings file and reads one back.
+- `src/loans-screens.js`: the Loans screens: lending, returning, Borrowers and their history.
 - `src/app.js`, `src/settings-screen.js`, `src/tour.js`, `src/app.css`, `src/dom.js`, `src/files.js`: the screens, the tour, and handing files to you.
 - `src/offline.js`, `src/install-prompt.js`, `sw.js`, `app-files.js`: working offline, keeping stored data, and the home-screen prompt.
 - `vendor/`: outside code copied into the repo so the app never needs the internet: fflate, which zips the workbook, and zxing-wasm 3.1.6, which reads barcodes.

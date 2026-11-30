@@ -21,11 +21,26 @@ The International Standard Book Number printed on a book, usually as the barcode
 _Avoid_: barcode, serial, UPC, code
 
 **Copies**:
-How many physical books of one Book were counted. Scanning a Book's ISBN again adds one Copy rather than a second Book.
+How many physical books of one Book were counted. Scanning a Book's ISBN again adds one Copy rather than a second Book. Lending a Copy doesn't change how many there are: a Copy is either in or on Loan.
 _Avoid_: quantity, count, stock
 
+**Loan**:
+One Copy of a Book lent to a Borrower: when it went out, when it's due back, and, once returned, when it came back. Returned Loans are kept as the Loan history of the Book and the Borrower.
+_Avoid_: checkout, rental, booking
+
+**Borrower**:
+A person Copies are lent to, known by name, with optional contact details and a note. Kept in one list for all Collections.
+_Avoid_: patron, member, customer, user
+
+**Due date**:
+When a Loan's Copy should come back: the default loan period after it went out, unless changed for that Loan. A Loan still out after its Due date is overdue.
+_Avoid_: deadline, return date (for the expected date)
+
+**Loans** (the part of shelfit):
+Lending Copies to Borrowers and recording their return. On for the library and classroom Purposes, off for the others, and switchable in Settings.
+
 **Purpose**:
-What shelfit is being used for, such as a personal library or a book sale. Chosen during onboarding and changeable in Settings. It sets the word shown for a Collection and adds its starter Fields; changing it never removes Fields or touches the Books already recorded.
+What shelfit is being used for, such as a personal library or a book sale. Chosen during onboarding and changeable in Settings. It sets the word shown for a Collection, adds its starter Fields, and turns Loans on or off; changing it never removes Fields or touches the Books or Loans already recorded.
 _Avoid_: mode, profile, template
 
 **Lookup**:
@@ -41,7 +56,7 @@ The remembered values for one Field, growing each time a new value is entered, o
 _Avoid_: dropdown, options
 
 **Settings**:
-The Purpose, the Fields and their Pick lists. Settings can be saved to and loaded from a Settings file; Books are not part of Settings.
+The Purpose, the Fields and their Pick lists, whether Loans are on, and the default loan period. Settings can be saved to and loaded from a Settings file; Books are not part of Settings.
 
 **Export**:
 An Excel workbook holding a Summary sheet, then one sheet per included Collection. The Export is the only copy of the inventory that exists off the phone.

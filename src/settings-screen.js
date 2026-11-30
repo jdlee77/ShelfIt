@@ -87,6 +87,18 @@ export function settingsScreen({ record, save, render, message }) {
       : `Purpose set to ${chosen.name}.`);
   });
 
+  // Loans: on or off (refused off while Copies are out), and the default loan period.
+  const loansSwitch = el("input", { type: "checkbox", id: "loans-on" });
+  loansSwitch.checked = record.loansOn();
+  loansSwitch.addEventListener("change", () =>
+    change(record.setLoansOn(loansSwitch.checked), loansSwitch.checked ? "Loans are on." : "Loans are off."));
+  const loanDays = el("input", { type: "number", id: "loan-days", min: "1", max: "365", inputmode: "numeric" });
+  loanDays.value = String(record.loanDays());
+  loanDays.addEventListener("change", () => {
+    const days = Number(loanDays.value);
+    change(record.setLoanDays(days), `Loans are now due back after ${days} ${days === 1 ? "day" : "days"}.`);
+  });
+
   const { one, many } = record.collectionWord();
   return [
     el("a", { href: "#", class: "back" }, `All ${many}`),
@@ -97,6 +109,12 @@ export function settingsScreen({ record, save, render, message }) {
     purposePicker,
     el("p", { class: "small" }, `It sets what a group of Books is called (now ${one}) and adds that Purpose's starter Fields. `
       + "Changing it never removes Fields or touches the Books already counted."),
+    el("h2", {}, "Loans"),
+    el("label", { class: "switch", for: "loans-on" }, loansSwitch, " Lend books to Borrowers"),
+    el("label", { for: "loan-days" }, "Default loan period (days)"),
+    loanDays,
+    el("p", { class: "small" }, "Each Loan is due back this many days after it's lent; you can change any Loan's date. "
+      + "Loans stay on while any books are out."),
     el("h2", {}, "Fields"),
     el("p", { class: "small" }, "Every Book has these Fields, after its Title, Author, Publisher and Year. The Book form "
       + `and the Export show them in this order. Adding, renaming, moving or removing a Field changes every ${one}'s sheet, `
@@ -105,8 +123,8 @@ export function settingsScreen({ record, save, render, message }) {
     addForm,
     el("h2", {}, "Settings file"),
     el("p", { class: "small" },
-      "Save your Purpose, Fields and Pick lists to a file, to keep a copy or load them on another phone. "
-      + `Loading adds what's missing and never removes anything. ${many} and Books are not part of it.`),
+      "Save your Purpose, Fields, Pick lists and Loans settings to a file, to keep a copy or load them on another phone. "
+      + `Loading adds what's missing and never removes anything. ${many}, Books, Borrowers and Loans are not part of it.`),
     el("div", { class: "file-actions" }, saveFile, el("label", { class: "file-button" }, "Load Settings file", loadInput)),
     madeBy(),
   ];
