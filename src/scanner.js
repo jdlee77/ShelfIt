@@ -7,9 +7,10 @@
 //   never close it and reopen it straight away (phones refuse);
 // - read only the area under the aiming box, one reading strategy per frame;
 // - an automatic still shot after 2.5 s without a read, and a still shot on tap;
-// - zoom starting at 2×; ZXing (zxing-wasm 3.1.6, vendored) plus the phone's built-in reader.
+// - the camera box shown before the picture starts (Chrome on Android leaves a video started out of
+//   sight black), and camera 0 facing back at 1.0× zoom to start with; ZXing (zxing-wasm 3.1.6, vendored) plus the phone's built-in reader.
 import {
-  STRATEGIES, RepeatFilter, aimRect, closeUpCamera, formatId, sharpen, stillShotDue,
+  STRATEGIES, RepeatFilter, aimRect, closeUpCamera, formatId, startingCamera, sharpen, stillShotDue,
 } from "./scan-reading.js";
 import { el } from "./dom.js";
 
@@ -25,7 +26,7 @@ const READER_OPTIONS = {
   tryHarder: true, tryRotate: true, tryInvert: true, tryDownscale: true, maxNumberOfSymbols: 1,
 };
 const WASM_URL = new URL("../vendor/zxing_reader-3.1.6.wasm", import.meta.url).href;
-const START_ZOOM = 2;
+const START_ZOOM = 1;
 const FRAME_GAP_MS = 60;
 const PAUSE_AFTER_READ_MS = 1200;
 const CAMERA_RELEASE_MS = 500; // a phone needs a moment between closing the camera and opening it again
@@ -172,6 +173,7 @@ export function createScanner({ onRead, codes = "items" }) {
   const ui = buildControls();
   const repeats = new RepeatFilter();
   let stream = null, track = null, deviceId = null, stoppedAt = 0;
+  let cameraChosen = false; // a camera picked from the list (or the starting camera) is kept from then on
   let scanning = false, loopRunning = false, busy = false, pausedUntil = 0, lastActivity = 0, strategyIndex = 0;
 
   /** Open the camera if it isn't open, and start (or carry on) reading. Call during a tap. */
@@ -201,10 +203,21 @@ export function createScanner({ onRead, codes = "items" }) {
       stream = null;
       return showProblem(cameraProblem(error), true);
     }
+    // Show the camera box first: Chrome on Android leaves a video black if it starts while hidden.
+    ui.viewer.hidden = false;
     await useTrack();
     // Camera names only appear once permission is granted.
-    await listCameras();
-    ui.viewer.hidden = false;
+    const cameras = await listCameras();
+    // The first time, move to camera 0 facing back if the phone gave another lens.
+    if (!cameraChosen) {
+      cameraChosen = true;
+      const start = startingCamera(cameras);
+      if (start && start.deviceId !== deviceId) {
+        closeCamera();
+        deviceId = start.deviceId;
+        return openCamera();
+      }
+    }
     return true;
   }
 
@@ -226,7 +239,7 @@ export function createScanner({ onRead, codes = "items" }) {
     if (caps.focusMode?.includes("continuous")) {
       await track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
     }
-    // Start a little zoomed in, so people hold the phone far enough away for it to focus.
+    // Start at 1.0× (zoom in with the slider when a label is small).
     const hasZoom = caps.zoom && caps.zoom.max > caps.zoom.min;
     ui.zoomField.hidden = !hasZoom;
     if (hasZoom) {
@@ -247,6 +260,7 @@ export function createScanner({ onRead, codes = "items" }) {
     ui.camera.value = deviceId ?? "";
     ui.cameraField.hidden = cameras.length < 2;
     ui.cameraHint.hidden = !closeUp;
+    return cameras;
   }
 
   async function setZoom(value) {
@@ -267,6 +281,7 @@ export function createScanner({ onRead, codes = "items" }) {
     const wasScanning = scanning;
     closeCamera();
     deviceId = id;
+    cameraChosen = true;
     await wait(CAMERA_RELEASE_MS);
     if (await openCamera() && wasScanning) { scanning = true; loop(); }
   }
@@ -344,6 +359,8 @@ export function createScanner({ onRead, codes = "items" }) {
   }
 
   async function tapStillShot() {
+    // A picture that didn't start (some phones refuse until a tap) starts on this tap.
+    if (ui.video.paused && ui.video.srcObject) return ui.video.play().catch(() => {});
     if (!scanning) return;
     prepareSound();
     await exclusively(() => stillShot(true));
