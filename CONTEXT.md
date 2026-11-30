@@ -58,6 +58,14 @@ _Avoid_: dropdown, options
 **Settings**:
 The Purpose, the Fields and their Pick lists, whether Loans are on, and the default loan period. Settings can be saved to and loaded from a Settings file; Books are not part of Settings.
 
+**Phone scanner**:
+A phone linked to a computer running shelfit, used only as its camera: each code it reads is sent to the computer, which records it as if it had read it itself. While linked, the phone keeps nothing and its own records aren't touched. Optional: each device also works on its own.
+_Avoid_: remote, paired phone, client, companion
+
+**Link**:
+The connection between a computer and its Phone scanner, made by scanning a one-time linking code shown on the computer, and ended with Unlink or when the connection is lost for good.
+_Avoid_: pair, sync, session, connection
+
 **Export**:
 An Excel workbook holding a Summary sheet, then one sheet per included Collection. The Export is the only copy of the inventory that exists off the phone.
 _Avoid_: backup, report
