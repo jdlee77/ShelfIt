@@ -47,6 +47,29 @@ const plural = (n, word) => `${n} ${n === 1 ? word : /[^aeiou]y$/.test(word) ? `
 const listOf = names => new Intl.ListFormat("en", { type: "conjunction" }).format(names);
 const bookName = book => book.details.title || `ISBN ${book.isbn}`;
 
+// ---- Checking a dataset's shape (it may come from a file) ---------------------------
+const isText = v => typeof v === "string";
+const isOptional = (v, check) => v === undefined || v === null || check(v);
+const isTextMap = v => v !== null && typeof v === "object" && !Array.isArray(v) && Object.values(v).every(isText);
+const isDetails = d => isTextMap(d) && DETAILS.every(key => isOptional(d[key], isText));
+const isBook = b => b && isText(b.id) && isOptional(b.isbn, isText) && isOptional(b.lookup, isText) && isDetails(b.details)
+  && Number.isInteger(b.copies) && b.copies >= 1 && isText(b.firstScannedAt) && isOptional(b.values, isTextMap)
+  && (cleanText(b.isbn) || cleanText(b.details.title));
+const isCollection = c => c && isText(c.id) && isText(c.name) && cleanText(c.name) && isText(c.createdAt)
+  && isOptional(c.notes, isText) && Array.isArray(c.books) && c.books.every(isBook);
+const isField = f => f && isText(f.id) && isText(f.name) && Array.isArray(f.picks) && f.picks.every(isText);
+const isBorrower = b => b && isText(b.id) && isText(b.name) && cleanText(b.name)
+  && ["phone", "email", "note"].every(key => isOptional(b[key], isText));
+const isLoan = l => l && ["id", "collectionId", "bookId", "borrowerId", "borrowerName", "lentAt", "dueAt"].every(key => isText(l[key]))
+  && ["title", "isbn", "returnedAt"].every(key => isOptional(l[key], isText));
+/** Whether doc is a whole record, as toJSON gives it. */
+const isDataset = doc => doc && Array.isArray(doc.collections) && doc.collections.every(isCollection)
+  && Array.isArray(doc.fields) && doc.fields.every(isField)
+  && isOptional(doc.borrowers, v => Array.isArray(v) && v.every(isBorrower))
+  && isOptional(doc.loans, v => Array.isArray(v) && v.every(isLoan))
+  && isOptional(doc.purpose, id => PURPOSES.some(p => p.id === id))
+  && isOptional(doc.loansSetting, v => typeof v === "boolean") && isOptional(doc.loanDays, validLoanDays);
+
 export class InventoryRecord {
   #collections;
   #fields; // [{ id, name, picks: [value] }], in Settings order
@@ -444,6 +467,88 @@ export class InventoryRecord {
       for (const value of picks) if (this.#addPick(field, value)) added.values++;
     }
     return done({ added });
+  }
+
+  // ---- Dataset -----------------------------------------------------------------------
+
+  /**
+   * Check a loaded dataset (everything, as toJSON gives it) before it's added or used to replace
+   * this record. { outcome: "done", collections, books, copies, loans } (counts) or "refused".
+   */
+  static checkDataset(doc) {
+    if (!isDataset(doc)) return refused("That isn't a shelfit dataset file, or it's damaged.");
+    const books = doc.collections.flatMap(c => c.books);
+    return done({ collections: doc.collections.length, books: books.length,
+      copies: books.reduce((n, b) => n + b.copies, 0), loans: (doc.loans ?? []).length });
+  }
+
+  /**
+   * Add a checked dataset to this record. Its Collections are added as new ones (a name already
+   * used gets "(imported)" after it), with their Books and Notes but not their Export marks; its
+   * Fields are matched by name, and missing Fields and Pick list values are added; its Borrowers are
+   * matched by name, and missing ones added; its Loans (out and returned) come too, pointing at the
+   * added Books and Borrowers. This record's Purpose and Loans settings stay; nothing is removed.
+   * { outcome: "done", collections, books, copies, loans, fields } (counts added) or "refused".
+   */
+  addDataset(doc) {
+    const check = InventoryRecord.checkDataset(doc);
+    if (check.outcome === REFUSED) return check;
+    // Their ids -> ours. An id the file mentions but doesn't hold (a Loan's deleted Book) gets a new one.
+    const ids = { fields: {}, collections: {}, books: {}, borrowers: {} };
+    const ours = (map, id) => (map[id] ??= newId());
+    let fields = 0;
+    for (const theirs of doc.fields) {
+      const name = cleanText(theirs.name);
+      if (!name) continue;
+      let mine = this.#fields.find(f => sameText(f.name, name));
+      if (!mine) {
+        mine = { id: newId(), name, picks: [] };
+        this.#fields.push(mine);
+        this.#markAllChanged();
+        fields++;
+      }
+      for (const value of theirs.picks) this.#addPick(mine, value);
+      ids.fields[theirs.id] = mine.id;
+    }
+    for (const collection of doc.collections) {
+      this.#collections.push({
+        id: ours(ids.collections, collection.id), name: this.#importedName(cleanText(collection.name)), createdAt: collection.createdAt,
+        ...(cleanText(collection.notes) && { notes: cleanText(collection.notes) }),
+        books: collection.books.map(book => {
+          const values = {};
+          for (const [id, value] of Object.entries(book.values ?? {})) if (ids.fields[id] && cleanText(value)) values[ids.fields[id]] = cleanText(value);
+          this.#growPickLists(values);
+          return {
+            id: ours(ids.books, book.id), ...(book.isbn && { isbn: book.isbn, lookup: book.lookup ?? LOOKUP_PENDING }),
+            details: { ...noDetails(), ...Object.fromEntries(DETAILS.map(key => [key, cleanText(book.details[key])])) },
+            copies: book.copies, firstScannedAt: book.firstScannedAt, values,
+          };
+        }),
+      });
+    }
+    for (const borrower of doc.borrowers ?? []) {
+      const mine = this.#borrowers.find(b => sameText(b.name, cleanText(borrower.name)));
+      if (mine) { ids.borrowers[borrower.id] = mine.id; continue; }
+      this.#borrowers.push({ id: ours(ids.borrowers, borrower.id), ...cleanBorrower(borrower) });
+    }
+    for (const loan of doc.loans ?? []) {
+      this.#loans.push({
+        ...copy(loan), id: newId(), collectionId: ours(ids.collections, loan.collectionId),
+        bookId: ours(ids.books, loan.bookId), borrowerId: ours(ids.borrowers, loan.borrowerId),
+      });
+    }
+    if (!this.#purpose && doc.purpose) this.#purpose = doc.purpose;
+    return done({ ...check, fields, outcome: DONE });
+  }
+
+  /** A Collection name not already used: the name itself, else "name (imported)", "name (imported 2)"... */
+  #importedName(name) {
+    const used = n => this.#collections.some(c => sameText(c.name, n));
+    if (!used(name)) return name;
+    for (let i = 1; ; i++) {
+      const candidate = `${name} (imported${i > 1 ? ` ${i}` : ""})`;
+      if (!used(candidate)) return candidate;
+    }
   }
 
   // ---- Loans -----------------------------------------------------------------------
